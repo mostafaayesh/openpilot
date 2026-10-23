@@ -30,4 +30,11 @@ static bool longitudinal_brake_checks(int desired_brake, const LongitudinalLimit
   return inactive_brake_violation || brake_limit_violation;
 }
 
+// Gas interceptor commands are raw pedal values: only allow a non-zero command while longitudinal is
+// allowed and the brake isn't pressed
+static bool longitudinal_interceptor_checks(const CANPacket_t *msg) {
+  const bool interceptor_active = (msg->data[0] != 0U) || (msg->data[1] != 0U);
+  return (!get_longitudinal_allowed() || safety.brake_pressed_prev) && interceptor_active;
+}
+
 #endif  // SAFETY_LONGITUDINAL_H

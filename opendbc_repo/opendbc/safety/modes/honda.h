@@ -18,6 +18,20 @@
 #define HONDA_ALT_BRAKE_ADDR_CHECK(pt_bus)                                                                                              \
   {.msg = {{0x1BE, (pt_bus), 3, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* BRAKE_MODULE */  \
 
+// Gas pedal interceptor on Nidec: GAS_SENSOR (0x201) on the powertrain bus
+#define HONDA_GAS_INTERCEPTOR_ADDR_CHECK                                                                                            \
+  {.msg = {{0x201, 0, 6, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, \
+           { 0 }, { 0 }}},                                                                                   \
+
+// 0xE4 is steering on all cars except CRV and RDX, 0x194 for CRV and RDX,
+// 0x1FA is brake control, 0x30C is acc hud, 0x33D is lkas hud
+#define HONDA_N_COMMON_TX_MSGS     \
+  {0xE4, 0, 5, .check_relay = true},   \
+  {0x194, 0, 4, .check_relay = true},  \
+  {0x1FA, 0, 8, .check_relay = false}, \
+  {0x30C, 0, 8, .check_relay = true},  \
+  {0x33D, 0, 5, .check_relay = true},
+
 #define HONDA_BTN_MAIN 1U
 #define HONDA_BTN_CANCEL 2U
 #define HONDA_BTN_SET 3U
@@ -54,8 +68,15 @@ static uint8_t honda_get_counter(const CANPacket_t *msg) {
   return (msg->data[counter_byte] >> 4U) & 0x3U;
 }
 
+static int honda_get_interceptor(const CANPacket_t *msg) {
+  uint16_t val1 = ((uint16_t)msg->data[0] << 8U) | (uint16_t)msg->data[1];
+  uint16_t val2 = ((uint16_t)msg->data[2] << 8U) | (uint16_t)msg->data[3];
+  return ((int)val1 + (int)val2) / 2;
+}
+
 static void honda_rx_hook(const CANPacket_t *msg) {
-  const bool pcm_cruise = ((safety_setup.honda_hw == HONDA_BOSCH) && !safety_setup.honda_bosch_long) || (safety_setup.honda_hw == HONDA_NIDEC);
+  const bool pcm_cruise = ((safety_setup.honda_hw == HONDA_BOSCH) && !safety_setup.honda_bosch_long) ||
+                          ((safety_setup.honda_hw == HONDA_NIDEC) && !safety_setup.honda_gas_interceptor);
   unsigned int pt_bus = honda_get_pt_bus();
 
   // sample speed
@@ -126,7 +147,15 @@ static void honda_rx_hook(const CANPacket_t *msg) {
     }
   }
 
-  if (msg->addr == 0x17CU) {
+  // the interceptor reports the driver's pedal position instead of POWERTRAIN_DATA.
+  // length check because Bosch hardware also uses this address (0x201 w/ len = 8)
+  if (safety_setup.honda_gas_interceptor && (msg->addr == 0x201U) && (msg->bus == pt_bus) && (GET_LEN(msg) == 6U)) {
+    // Threshold calculated from DBC gains: round(((83.3 / 0.253984064) + (83.3 / 0.126992032)) / 2) = 492
+    const int HONDA_GAS_INTERCEPTOR_THRESHOLD = 492;
+    safety.gas_pressed = honda_get_interceptor(msg) > HONDA_GAS_INTERCEPTOR_THRESHOLD;
+  }
+
+  if (!safety_setup.honda_gas_interceptor && (msg->addr == 0x17CU)) {
     safety.gas_pressed = msg->data[0] != 0U;
   }
 
@@ -212,6 +241,13 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // GAS: safety check (Nidec gas interceptor)
+  if (msg_matches(msg, 0x200U, 0U)) {
+    if (longitudinal_interceptor_checks(msg)) {
+      tx = false;
+    }
+  }
+
   // ACCEL: safety check (radarless)
   if (msg_matches(msg, 0x1C8U, bus_pt)) {
     int accel = to_signed(GET_BYTES_BE(msg, 0, 2) >> 4, 12);
@@ -266,17 +302,18 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
 
 static safety_config honda_nidec_init(uint16_t param) {
   // 0x1FA is dynamically forwarded based on stock AEB
-  // 0xE4 is steering on all cars except CRV and RDX, 0x194 for CRV and RDX,
-  // 0x1FA is brake control, 0x30C is acc hud, 0x33D is lkas hud
   static const CanMsg HONDA_N_TX_MSGS[] = {
-    {0xE4, 0, 5, .check_relay = true},
-    {0x194, 0, 4, .check_relay = true},
-    {0x1FA, 0, 8, .check_relay = false},
-    {0x30C, 0, 8, .check_relay = true},
-    {0x33D, 0, 5, .check_relay = true},
+    HONDA_N_COMMON_TX_MSGS
+  };
+
+  // 0x200 is GAS_COMMAND to the pedal interceptor
+  static const CanMsg HONDA_N_INTERCEPTOR_TX_MSGS[] = {
+    HONDA_N_COMMON_TX_MSGS
+    {0x200, 0, 6, .check_relay = false},
   };
 
   const uint16_t HONDA_PARAM_NIDEC_ALT = 4;
+  const uint16_t HONDA_PARAM_GAS_INTERCEPTOR = 32;
 
   safety_setup.honda_hw = HONDA_NIDEC;
   safety_setup.honda_alt_brake_msg = false;
@@ -287,8 +324,18 @@ static safety_config honda_nidec_init(uint16_t param) {
   safety_config ret;
 
   bool enable_nidec_alt = GET_FLAG(param, HONDA_PARAM_NIDEC_ALT);
+  safety_setup.honda_gas_interceptor = GET_FLAG(param, HONDA_PARAM_GAS_INTERCEPTOR);
 
-  if (enable_nidec_alt) {
+  if (enable_nidec_alt && safety_setup.honda_gas_interceptor) {
+    static const RxCheck honda_nidec_alt_interceptor_rx_checks[] = {
+      HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(0)
+      {.msg = {{0x1FA, 2, 8, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // BRAKE_COMMAND
+      HONDA_GAS_INTERCEPTOR_ADDR_CHECK
+    };
+
+    SET_RX_CHECKS(honda_nidec_alt_interceptor_rx_checks, ret);
+    SET_TX_MSGS(HONDA_N_INTERCEPTOR_TX_MSGS, ret);
+  } else if (enable_nidec_alt) {
     // For Nidecs with main on signal on an alternate msg (missing 0x326)
     static const RxCheck honda_nidec_alt_rx_checks[] = {
       HONDA_COMMON_NO_SCM_FEEDBACK_RX_CHECKS(0)
@@ -296,6 +343,16 @@ static safety_config honda_nidec_init(uint16_t param) {
     };
 
     SET_RX_CHECKS(honda_nidec_alt_rx_checks, ret);
+    SET_TX_MSGS(HONDA_N_TX_MSGS, ret);
+  } else if (safety_setup.honda_gas_interceptor) {
+    static const RxCheck honda_nidec_common_interceptor_rx_checks[] = {
+      HONDA_COMMON_RX_CHECKS(0)
+      {.msg = {{0x1FA, 2, 8, 50U, .max_counter = 3U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // BRAKE_COMMAND
+      HONDA_GAS_INTERCEPTOR_ADDR_CHECK
+    };
+
+    SET_RX_CHECKS(honda_nidec_common_interceptor_rx_checks, ret);
+    SET_TX_MSGS(HONDA_N_INTERCEPTOR_TX_MSGS, ret);
   } else {
     // Nidec includes BRAKE_COMMAND
     static const RxCheck honda_nidec_common_rx_checks[] = {
@@ -304,9 +361,8 @@ static safety_config honda_nidec_init(uint16_t param) {
     };
 
     SET_RX_CHECKS(honda_nidec_common_rx_checks, ret);
+    SET_TX_MSGS(HONDA_N_TX_MSGS, ret);
   }
-
-  SET_TX_MSGS(HONDA_N_TX_MSGS, ret);
 
   return ret;
 }
@@ -384,6 +440,7 @@ static safety_config honda_bosch_init(uint16_t param) {
   };
 
   safety_setup.honda_hw = HONDA_BOSCH;
+  safety_setup.honda_gas_interceptor = false;  // Nidec only
   safety_setup.honda_bosch_radarless = GET_FLAG(param, HONDA_PARAM_RADARLESS);
   safety_setup.honda_bosch_canfd = GET_FLAG(param, HONDA_PARAM_BOSCH_CANFD);
   // Checking for alternate brake override from safety parameter
