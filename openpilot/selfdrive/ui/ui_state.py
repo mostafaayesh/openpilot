@@ -147,8 +147,6 @@ class UIState:
     return self.sm.recv_frame[service] > self._started_frame
 
   def update(self) -> None:
-    self.prime_state.start()  # start thread after manager forks ui
-    self.notifications.start()
     if self._params_thread is None:
       self._params_thread = threading.Thread(target=self._params_refresh_worker, daemon=True)
       self._params_thread.start()

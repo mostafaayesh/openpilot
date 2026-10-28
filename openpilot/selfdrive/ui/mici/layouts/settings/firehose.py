@@ -1,15 +1,8 @@
-import requests
-import threading
-import time
 import raylib_nb as rl
 
-from openpilot.common.api import api_get
 from openpilot.common.params import Params
-from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.lib.api_helpers import get_token
-from openpilot.selfdrive.ui.ui_state import ui_state, device
-from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr, tr_noop
@@ -31,25 +24,12 @@ class FirehoseLayoutBase(Widget):
   RED = rl.Color(231, 76, 60, 255)
   GRAY = rl.Color(68, 68, 68, 255)
   LIGHT_GRAY = rl.Color(228, 228, 228, 255)
-  UPDATE_INTERVAL = 30  # seconds
 
   def __init__(self):
     super().__init__()
     self._params = Params()
-    self._session = requests.Session()  # reuse session to reduce SSL handshake overhead
+    # the comma backend is disabled in this fork, so the count stays at whatever was last cached
     self._segment_count = self._get_segment_count()
-
-    self._running = True
-    self._update_thread = threading.Thread(target=self._update_loop, daemon=True)
-    self._update_thread.start()
-
-  def __del__(self):
-    self._running = False
-    try:
-      if self._update_thread and self._update_thread.is_alive():
-        self._update_thread.join(timeout=1.0)
-    except Exception:
-      pass
 
   def _get_segment_count(self) -> int:
     stats = self._params.get(self.PARAM_KEY)
@@ -71,27 +51,6 @@ class FirehoseLayoutBase(Widget):
       return tr("ACTIVE"), self.GREEN
     else:
       return tr("INACTIVE: connect to an unmetered network"), self.RED
-
-  def _fetch_firehose_stats(self):
-    try:
-      dongle_id = self._params.get("DongleId")
-      if not dongle_id or dongle_id == UNREGISTERED_DONGLE_ID:
-        return
-      identity_token = get_token(dongle_id)
-      response = api_get(f"v1/devices/{dongle_id}/firehose_stats", access_token=identity_token, session=self._session)
-      if response.status_code == 200:
-        data = response.json()
-        self._segment_count = data.get("firehose", 0)
-        self._params.put(self.PARAM_KEY, data)
-    except Exception as e:
-      cloudlog.error(f"Failed to fetch firehose stats: {e}")
-
-  def _update_loop(self):
-    drop_realtime()
-    while self._running:
-      if not ui_state.started and device._awake:
-        self._fetch_firehose_stats()
-      time.sleep(self.UPDATE_INTERVAL)
 
 
 class SegmentCountCard(GreyBigButton):
