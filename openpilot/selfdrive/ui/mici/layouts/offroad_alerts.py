@@ -7,7 +7,6 @@ import raylib_nb as rl
 import re
 import threading
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from openpilot.common.params import Params
 from openpilot.common.realtime import drop_realtime
@@ -323,10 +322,6 @@ class MiciOffroadAlerts(NavScroller):
                key=lambda item: (item.alert_data.severity, bool(item.alert_data.icon)), default=None)
     return item.icon if item is not None else None
 
-  def set_pairing_callback(self, callback: Callable[[], None]):
-    for alert_item in self.alert_items:
-      if alert_item.alert_data.key == "Offroad_Pairing":
-        alert_item.set_click_callback(callback)
 
   def _build_alerts(self):
     """Build sorted list of alerts from OFFROAD_ALERTS."""
