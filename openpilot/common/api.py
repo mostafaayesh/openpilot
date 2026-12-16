@@ -3,6 +3,10 @@ import os
 from datetime import datetime, timedelta, UTC
 from openpilot.common.hardware.hw import Paths
 
+# kept so importers like selfdrive/navigation/navd.py still resolve; nothing in this fork reaches it,
+# api_get refuses before any request is made
+API_HOST = os.getenv('API_HOST', 'https://api.commadotai.com')
+
 # name: jwt signature algorithm
 KEYS = {"id_rsa": "RS256",
         "id_ecdsa": "ES256"}
