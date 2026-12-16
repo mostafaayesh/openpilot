@@ -25,9 +25,31 @@ function agnos_init {
   fi
 }
 
+function provision_ssh {
+  # Fork: ship SSH access by default, so the device stays reachable when the UI never comes up.
+  # Params are plain files under /data/params/d, same trick the internal installer uses, so this
+  # needs no network and no running openpilot. Each value is only written when it isn't set yet,
+  # which leaves anything changed later in the UI alone.
+  local PD="/data/params/d"
+  mkdir -p "$PD" || return 0
+
+  if [ ! -s "$PD/GithubSshKeys" ]; then
+    cat > "$PD/GithubSshKeys" <<'SSH_KEYS'
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINZHxr6BIvhlcXeYAdOeUlBsyn2zz3M6AOtAiXr+X+Rf
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOYgV2stev3/onQlXq9iQ9ZkYSGquTsO8si7p9+P2x2l
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPDONJouTFu0vUUocgpmZS1p8DIGY4UkwMrLO/Q7KRY/
+SSH_KEYS
+  fi
+  # no trailing newline: get_bool compares the file's bytes to "1"
+  [ -s "$PD/GithubUsername" ] || printf '%s' "mostafaayesh" > "$PD/GithubUsername"
+  [ -s "$PD/SshEnabled" ] || printf '%s' "1" > "$PD/SshEnabled"
+}
+
 function launch {
   # Remove orphaned git lock if it exists on boot
   [ -f "$DIR/.git/index.lock" ] && rm -f "$DIR/.git/index.lock"
+
+  provision_ssh
 
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
