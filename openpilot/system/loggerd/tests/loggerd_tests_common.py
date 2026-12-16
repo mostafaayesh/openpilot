@@ -1,7 +1,6 @@
 import os
 import random
 from pathlib import Path
-from unittest import mock
 
 
 from openpilot.common.test import OpenpilotTestCase
