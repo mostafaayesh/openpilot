@@ -47,6 +47,21 @@ build output of the old safety code. Drop the commit (`git rebase --skip`, or
 brakes work, gas doesn't. Since v1.0, `panda/board/obj/gitversion.h` is no longer tracked; only
 `version`, the two `.bin`s, `panda_h7.bin.signed` and the two `.elf`s are.
 
+**Check that nothing our commits import went away.** Our UI commits reference files that existed in
+the old base but that a new release may have deleted. A rebase happily carries the import across
+with nothing behind it, `python -m compileall` still passes, and the device boots to a frozen logo
+because `ui` dies on import and manager restarts it forever. This is what happened on the v1.0
+rebase: `widgets/exp_mode_button.py` and its icons were gone. From the repo root:
+
+```bash
+grep -rhoE "^from (openpilot[a-zA-Z0-9_.]*) import" --include=*.py openpilot/ | awk '{print $2}' |
+  sort -u | while read -r m; do p="${m//.//}"; [ -e "$p.py" ] || [ -d "$p" ] || echo "MISSING $m"; done
+```
+
+Same trap for assets: a `gui_app.texture("icons/foo.png", ...)` whose png the release deleted fails
+at runtime, not at import. Grep the texture paths our commits add and check they exist under
+`openpilot/selfdrive/assets/`.
+
 **After cherry-picking, check that comma didn't drop or move anything we rely on:**
 
 - `CM_ "IMPORT _community.dbc";` is still the first line of the 7 Nidec DBCs in
