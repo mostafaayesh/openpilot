@@ -62,6 +62,20 @@ Same trap for assets: a `gui_app.texture("icons/foo.png", ...)` whose png the re
 at runtime, not at import. Grep the texture paths our commits add and check they exist under
 `openpilot/selfdrive/assets/`.
 
+And for params. `Params` validates every key against `common/params_keys.h` and raises
+`UnknownKeyName`, so a key a release retired takes down whatever process touches it - that is how
+the second boot hang happened, on `ExperimentalMode`, which v1.0 removed along with experimental
+mode itself. This over-reports (any `dict.get("x")` matches) but it is quick to eyeball:
+
+```bash
+grep -rhoE '\.(get|get_bool|put|put_bool|remove)\("[A-Za-z0-9_]+"' --include=*.py openpilot/ |
+  grep -oE '"[A-Za-z0-9_]+"' | tr -d '"' | sort -u |
+  while read -r k; do grep -q "\"$k\"" openpilot/common/params_keys.h || echo "UNKNOWN $k"; done
+```
+
+`ruff check --select F openpilot/` is worth running too - it catches undefined names, which is the
+same bug one layer up.
+
 **After cherry-picking, check that comma didn't drop or move anything we rely on:**
 
 - `CM_ "IMPORT _community.dbc";` is still the first line of the 7 Nidec DBCs in
