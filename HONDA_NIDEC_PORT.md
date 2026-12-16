@@ -57,35 +57,66 @@ brakes work, gas doesn't. Since v1.0, `panda/board/obj/gitversion.h` is no longe
 - `enableGasInterceptor` is still in `CarParams.deprecated` in `opendbc_repo/opendbc/car/car.capnp`
 - `CHECKSUM_PEDAL` handling is still in `opendbc_repo/opendbc/can/dbc.py`
 
-## Rebuilding the panda firmware (WSL Ubuntu)
+## Rebuilding the panda firmware
 
-One-time setup (`arm-none-eabi-gcc` is already installed in WSL):
-
-```bash
-python3 -m venv ~/.venvs/panda-build && ~/.venvs/panda-build/bin/pip install scons
-```
-
-Build and sign. `sign.py` has Windows line endings, so scons can't run it directly; call it with
-`python3`:
+No separate toolchain install: panda's own `dev` extra ships
+`comma-deps-gcc-arm-none-eabi` (13.2.1, the version comma builds with). This works on macOS and
+Linux alike; the old WSL recipe is no longer needed.
 
 ```bash
-cd /mnt/c/Users/mostafa/Dev/openpilot/panda
-export PYTHONPATH=/mnt/c/Users/mostafa/Dev/openpilot/opendbc_repo
-export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
-~/.venvs/panda-build/bin/scons -j8 board/obj/bootstub.panda_h7.bin board/obj/panda_h7/main.bin
-SETLEN=1 python3 board/crypto/sign.py board/obj/panda_h7/main.bin board/obj/panda_h7.bin.signed board/crypto/certs/debug
-cat board/obj/version   # expect DEV-<commit>-DEBUG
+cd panda
+uv sync --all-extras                      # pulls scons, cppcheck and arm-none-eabi-gcc into panda/.venv
+PATH="$PWD/.venv/bin:$PATH" PYTHONPATH=<repo>/opendbc_repo ./.venv/bin/scons -j8
+cat board/obj/version                     # expect DEV-<commit>-DEBUG
 ```
 
-Clean up and commit only the firmware. `panda/board/obj` is in `.gitignore`, but its files are
-tracked, so `git add` still picks up changes:
+**`PYTHONPATH` is not optional.** `panda/pyproject.toml` pins `opendbc` to a GitHub commit, and
+`SConscript` builds against whatever `import opendbc` resolves to. Without the override you get a
+firmware with stock Honda safety and no pedal support, which looks like a successful build. Check it:
 
-```powershell
-git checkout -- panda/board/obj/cert.h   # only line endings change
-Remove-Item -Recurse -Force panda/.sconsign.dblite, panda/board/board, panda/board/crypto/board, panda/board/stm32h7/board
-git add panda/board/obj
+```bash
+./.venv/bin/python -c "import opendbc; print(opendbc.INCLUDE_PATH)"   # must be <repo>/opendbc_repo
+```
+
+and confirm the safety actually landed by preprocessing the firmware's translation unit:
+
+```bash
+./.venv/bin/arm-none-eabi-gcc -E -DSTM32H7 -DSTM32H725xx -DALLOW_DEBUG -DGITVERSION='"x"' \
+  -DHEALTH_PACKET_VERSION=0U -DCAN_PACKET_VERSION_HASH=0U \
+  -I. -Iboard/stm32h7/inc -I<repo>/opendbc_repo board/main.c | grep -c honda_gas_interceptor
+```
+
+The build is reproducible: two runs give byte-identical binaries.
+
+Commit only the `panda_h7` artifacts. The build also rebuilds `body_h7` and
+`tests/libpanda/libpanda.so`, which are tracked and must be reverted - the device has a panda, not
+a body, and `libpanda.so` would become a macOS dylib. `panda/board/obj` is in `.gitignore` but its
+files are tracked, so stage with `git add -u` (plain `git add` refuses on an ignored path):
+
+```bash
+git checkout -- panda/board/obj/body_h7 panda/board/obj/body_h7.bin.signed \
+                panda/board/obj/bootstub.body_h7.bin panda/tests/libpanda/libpanda.so
+git add -u panda/board/obj   # expect exactly 6 files: version, 2 .bin, .bin.signed, 2 .elf
 git commit -m "panda: build H7 firmware with Honda Nidec gas interceptor safety"
 ```
+
+`board/obj/cert.h` is regenerated but should come out unchanged; if it shows as modified it's a
+line-ending artifact, `git checkout --` it.
+
+### MISRA
+
+The same venv has `cppcheck`, so both checks can run:
+
+```bash
+cd opendbc_repo/opendbc/safety/tests/misra && \
+  PATH="<repo>/panda/.venv/bin:$PATH" ./test_misra.sh
+cd panda/tests/misra && \
+  PATH="<repo>/panda/.venv/bin:$PATH" PYTHONPATH=<repo>/opendbc_repo ./test_misra.sh
+```
+
+opendbc's passes. panda's reports one `misra-c2012-8.7` on `opendbc/safety/ignition.h`
+(`ignition_can_reset`); that reproduces against a pristine v1.0 `opendbc_repo`, so it is upstream's.
+Note panda's MISRA script runs a build of its own - rebuild with the right `PYTHONPATH` afterwards.
 
 ## Deploying
 
