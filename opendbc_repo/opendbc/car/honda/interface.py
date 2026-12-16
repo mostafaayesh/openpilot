@@ -150,8 +150,15 @@ class CarInterface(CarInterfaceBase):
         # stock request input values:     0x0000, 0x00DB, 0x01BB, 0x0296, 0x0377, 0x0454, 0x0532, 0x0610, 0x067F
         # stock request output values:    0x0000, 0x0500, 0x0A15, 0x0E6D, 0x1100, 0x1200, 0x129A, 0x134D, 0x1400
         # modified request output values: 0x0000, 0x0500, 0x0A15, 0x0E6D, 0x1100, 0x1200, 0x1ACD, 0x239A, 0x2800
-        # torque curve: EPS_MODIFIED_TORQUE_LOOKUP in values.py
+        # torque curve: EPS_MODIFIED_TORQUE_LOOKUP in values.py (still the front-loaded map, not
+        # linearized like the Civic's)
+        # kp/ki are scaled for the 2.6x small-signal plant gain (STEER_MAX 3840 -> 10000 with the
+        # first table segment 1:1). kf has to be set here too: left at the 0.00006 default it would
+        # inherit the same 2.6x as a feedforward bump nobody chose. This value keeps feedforward at
+        # the stock CR-V level - the Civic deliberately runs ~4x stock there, so raise this to
+        # ~0.000092 if this car wants the same, but do it on a closed course.
         ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.21], [0.07]]
+        ret.lateralTuning.pid.kf = 0.000023
       else:
         ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.64], [0.192]]
       ret.wheelSpeedFactor = 1.025

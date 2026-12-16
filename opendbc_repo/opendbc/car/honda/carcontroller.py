@@ -14,12 +14,21 @@ from opendbc.car.common.filter_simple import FirstOrderFilter
 # need a rebuilt libparams_c.so and release branches ship that prebuilt.
 NIDEC_LEARNING_PATH = os.environ.get("HONDA_NIDEC_LEARNING_PATH", "/data/honda_nidec_learning.json")
 
+# gas_factor scales the pedal command. wind_factor scales the drag feedforward, which is added
+# regardless of demand, so its ceiling is what a stuck-high factor can hold the pedal at: at 35 m/s
+# the term is wind_brake * wind_factor * 3/4 = 0.15 * WIND_FACTOR_LIMITS[1] * 0.75 of pedal travel.
+GAS_FACTOR_LIMITS = (0.1, 3.0)
+WIND_FACTOR_LIMITS = (0.1, 2.0)
+# aEgo noise dominates below this, and the update runs at 50 Hz, so without a deadband the factors
+# random-walk on sensor noise alone
+GAS_ERROR_DEADBAND = 0.1  # m/s^2
+
 
 def load_nidec_learning(path: str) -> tuple[float, float]:
   try:
     with open(path) as f:
       data = json.load(f)
-    return float(np.clip(data["gas_factor"], 0.1, 3.0)), float(np.clip(data["wind_factor"], 0.1, 5.0))
+    return float(np.clip(data["gas_factor"], *GAS_FACTOR_LIMITS)), float(np.clip(data["wind_factor"], *WIND_FACTOR_LIMITS))
   except (OSError, ValueError, KeyError, TypeError):
     return 1.0, 1.0
 
@@ -40,6 +49,10 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 NIDEC_BRAKE_MODIFIER_ACCEL = -3.9
 NIDEC_BRAKE_MODIFIER_MAX = 0.8
+
+# grade compensation guard, ~15% grade. real roads stay well inside it; the clip is there so a bad
+# pitch estimate (locationd still converging, sensor fault) can't swamp the accel request
+NIDEC_MAX_PITCH_ACCEL = 1.5  # m/s^2
 
 
 def compute_gb_honda_bosch(accel, speed):
@@ -155,8 +168,6 @@ class CarController(CarControllerBase):
     self.learning_path = NIDEC_LEARNING_PATH if CP.deprecated.enableGasInterceptor else None
     self.bosch_gas_factor, self.bosch_wind_factor = load_nidec_learning(self.learning_path) if self.learning_path else (1.0, 1.0)
     self.bosch_wind_factor_before_brake = self.bosch_wind_factor
-    self.bosch_gas_factor_before_gasmax = self.bosch_gas_factor
-    self.bosch_wind_factor_before_gasmax = self.bosch_wind_factor
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -166,7 +177,8 @@ class CarController(CarControllerBase):
 
     if len(CC.orientationNED) == 3:
       self.nidec_pitch.update(CC.orientationNED[1])
-    nidec_hill_brake = math.sin(self.nidec_pitch.x) * ACCELERATION_DUE_TO_GRAVITY
+    nidec_hill_brake = float(np.clip(math.sin(self.nidec_pitch.x) * ACCELERATION_DUE_TO_GRAVITY,
+                                     -NIDEC_MAX_PITCH_ACCEL, NIDEC_MAX_PITCH_ACCEL))
 
     if CC.longActive:
       accel = actuators.accel
@@ -279,15 +291,16 @@ class CarController(CarControllerBase):
           if self.CP.deprecated.enableGasInterceptor:
             gas_error = actuators.accel - CS.out.aEgo
 
+            learning = abs(gas_error) > GAS_ERROR_DEADBAND
             if not CS.out.gasPressed and actuators.longControlState == LongCtrlState.pid:
-              if gas_error != 0.0 and gas > 0.0:
-                self.bosch_gas_factor = float(np.clip(self.bosch_gas_factor + gas_error / 150.0 * (gas * 4.8), 0.1, 3.0))
-              if gas_error != 0.0 and not CS.out.brakePressed and CS.out.vEgo > 0.0:
+              if learning and gas > 0.0:
+                self.bosch_gas_factor = float(np.clip(self.bosch_gas_factor + gas_error / 150.0 * (gas * 4.8), *GAS_FACTOR_LIMITS))
+              if learning and not CS.out.brakePressed and CS.out.vEgo > 0.0:
                 wind_adjust = 1.0 + (wind_brake * 4.8) / 1000.0
                 if gas_error > 0.0:
-                  self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor * wind_adjust, 0.1, 5.0))
+                  self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor * wind_adjust, *WIND_FACTOR_LIMITS))
                 else:
-                  self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor / wind_adjust, 0.1, 5.0))
+                  self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor / wind_adjust, *WIND_FACTOR_LIMITS))
               if gas <= 0.0:
                 self.bosch_wind_factor = max(self.bosch_wind_factor, self.bosch_wind_factor_before_brake)
               else:

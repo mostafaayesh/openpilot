@@ -54,6 +54,8 @@ class TestHondaEpsModified(unittest.TestCase):
     assert CP.lateralTuning.which() == 'pid'
     self.assertAlmostEqual(CP.lateralTuning.pid.kpV[0], 0.21, places=6)
     self.assertAlmostEqual(CP.lateralTuning.pid.kiV[0], 0.07, places=6)
+    # set explicitly so it doesn't inherit the 0.00006 default against a 2.6x plant
+    self.assertAlmostEqual(CP.lateralTuning.pid.kf, 0.000023, places=9)
     assert CarControllerParams(CP).STEER_LOOKUP_BP[-1] == 10000
 
 
