@@ -9,6 +9,7 @@ import time
 import types
 
 args = [int(a) for a in sys.argv[1:3]]
+SHOTS = {int(a) for a in sys.argv[3:]}  # replay frames to save as /tmp/shot_N.png
 sys.argv = ["replay", "--big"]
 
 from openpilot.selfdrive.ui.tests.diff import replay  # noqa: E402
@@ -42,6 +43,11 @@ def setup_and_instrument():
     now = time.perf_counter()
     times.append((now - last[0]) * 1000)
     frame[0] += 1
+    if frame[0] in SHOTS:
+      import numpy as np
+      from PIL import Image
+      import raylib_nb as rl
+      Image.fromarray(np.ascontiguousarray(rl.cpu.screen()[::-1, :, :3])).resize((540, 270)).save(f"/tmp/shot_{frame[0]}.png")
     if args and frame[0] == args[0]:
       prof.enable()
     if args and frame[0] == args[1]:
@@ -60,5 +66,5 @@ finally:
   for i in range(0, len(times), 100):
     chunk = times[i:i + 100]
     print(f"  {i:5d}-{i + len(chunk):5d} mean {sum(chunk) / len(chunk):5.1f} max {max(chunk):5.0f}")
-  if args:
+  if len(args) == 2 and args[1] > args[0]:
     pstats.Stats(prof).sort_stats("tottime").print_stats(14)

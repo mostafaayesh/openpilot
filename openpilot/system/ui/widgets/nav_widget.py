@@ -64,6 +64,7 @@ class NavWidget(Widget, abc.ABC):
     self._playing_dismiss_animation = False  # released and animating away
     self._y_pos_filter = BounceFilter(0.0, 0.1, 1 / gui_app.target_fps, bounce=1)
 
+    self._backdrop: rl.Texture | None = None
     self._back_callback: Callable[[], None] | None = None  # persistent callback for user-initiated back navigation
     self._dismiss_callback: Callable[[], None] | None = None  # transient callback for programmatic dismiss
     # TODO: add this functionality to push_widget
@@ -73,6 +74,16 @@ class NavWidget(Widget, abc.ABC):
     self._nav_bar = self._child(NavBar())
     self._nav_bar_show_time = 0.0
     self._nav_bar_y_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+
+  def capture_backdrop(self) -> None:
+    """Called as this is pushed. Re-rendering the page under costs too much on the bigger screen, so slide over a snapshot of it."""
+    if self.reveals_previous:
+      return
+    screen = rl.cpu.screen()
+    if self._backdrop is None:
+      self._backdrop = rl.load_texture_from_image(rl.Image(None, screen.shape[1], screen.shape[0], 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8))
+    rl.update_texture(self._backdrop, screen)
+    rl.set_texture_filter(self._backdrop, rl.TextureFilter.TEXTURE_FILTER_POINT)
 
   def _in_dismiss_area(self, pos: MousePos) -> bool:
     return pos.y < self._rect.height * self.BACK_TOUCH_AREA_PERCENTAGE
@@ -184,12 +195,18 @@ class NavWidget(Widget, abc.ABC):
   def _layout(self):
     # Dim whatever is behind this widget, fading with position (runs after _update_state so position is correct).
     # at the top, its background covers it all
-    if self._rect.y != 0 and self.reveals_previous:
-      overlay_alpha = int(200 * max(0.0, min(1.0, 1.0 - self._rect.y / self._rect.height))) if self._rect.height > 0 else 0
-      rl.draw_rectangle_rec(rl.Rectangle(0, 0, self._rect.width, self._rect.height), rl.Color(0, 0, 0, overlay_alpha))
+    if self._rect.y > 0 and self._rect.height > 0:
+      if self.reveals_previous:
+        overlay_alpha = int(200 * max(0.0, min(1.0, 1.0 - self._rect.y / self._rect.height)))
+        rl.draw_rectangle_rec(rl.Rectangle(0, 0, self._rect.width, self._rect.height), rl.Color(0, 0, 0, overlay_alpha))
+      elif self._backdrop is not None:
+        # only the strip above the page shows the snapshot, so it costs little (the screen's rows are bottom up)
+        strip = min(self._rect.y, self._backdrop.height)
+        rl.draw_texture_pro(self._backdrop, rl.Rectangle(0, self._backdrop.height - strip, self._backdrop.width, -strip),
+                            rl.Rectangle(0, 0, self._rect.width, strip), rl.Vector2(0, 0), 0.0, rl.WHITE)
 
-    if self.covers_screen or not self.reveals_previous:
-      return  # nothing is drawn under it (at rest, or not revealed), and the frame is already cleared to black
+    if self.covers_screen:
+      return  # nothing is drawn under it at rest, and the frame is already cleared to black
 
     bounce_height = 20
     rl.draw_rectangle_rec(rl.Rectangle(self._rect.x, self._rect.y, self._rect.width, self._rect.height + bounce_height), rl.BLACK)

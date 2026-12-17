@@ -386,6 +386,10 @@ class GuiApplication:
       # TODO: change these to touch_valid
       prev_widget.set_enabled(False)
 
+    capture_backdrop = getattr(widget, "capture_backdrop", None)
+    if capture_backdrop is not None:
+      capture_backdrop()
+
     self._nav_stack.append(widget)
     widget.show_event()
     widget.set_enabled(True)
