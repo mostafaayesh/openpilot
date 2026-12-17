@@ -96,7 +96,11 @@ def draw_card(rect: rl.Rectangle, pressed: bool = False):
   for sy, sh, dy, dh in _slices(rect.y, rect.height):
     for sx, sw, dx, dw in _slices(rect.x, rect.width):
       if dw > 0 and dh > 0:
-        rl.draw_texture_pro(texture, rl.Rectangle(sx, sy, sw, sh), rl.Rectangle(dx, dy, dw, dh), rl.Vector2(0, 0), 0.0, rl.WHITE)
+        if sx == CARD_SLICE and sy == CARD_SLICE:
+          # the stretched center is the plain fill, and drawing that is much cheaper than a stretched texture on a big screen
+          rl.draw_rectangle_rec(rl.Rectangle(dx, dy, dw, dh), rl.Color(0, 0, 0, round(255 * CARD_FILL_ALPHA)))
+        else:
+          rl.draw_texture_pro(texture, rl.Rectangle(sx, sy, sw, sh), rl.Rectangle(dx, dy, dw, dh), rl.Vector2(0, 0), 0.0, rl.WHITE)
 
 
 @dataclass

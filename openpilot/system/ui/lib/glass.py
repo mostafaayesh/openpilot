@@ -30,7 +30,7 @@ def _over(top_rgb_premult: np.ndarray, top_a: np.ndarray, rgb_premult: np.ndarra
 
 
 @functools.cache
-def _glass_texture(radius: int, color: tuple[int, int, int, int], pressed: bool, px: float) -> tuple[rl.Texture, int]:
+def _glass_texture(radius: int, color: tuple[int, int, int, int], pressed: bool, px: float) -> tuple[rl.Texture, int, rl.Color]:
   slice_ = radius + 4
   size = 2 * slice_ + MID
   n = round(size * px)
@@ -78,7 +78,7 @@ def _glass_texture(radius: int, color: tuple[int, int, int, int], pressed: bool,
   rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
   rl.set_texture_wrap(texture, rl.TextureWrap.TEXTURE_WRAP_CLAMP)
   texture.width = texture.height = size
-  return texture, slice_
+  return texture, slice_, rl.Color(*(int(v) for v in rgba[n // 2, n // 2]))
 
 
 def _slices(start: float, length: float, slice_: int) -> list[tuple[float, float, float, float]]:
@@ -91,8 +91,12 @@ def draw_glass(rect: rl.Rectangle, color: rl.Color, radius: float | None = None,
   """Rounded glass surface, the one shape every tizi button, dialog and card shares."""
   r = glass_radius(rect, radius)
   r = max(RADIUS_STEP, min(round(r / RADIUS_STEP) * RADIUS_STEP, int(min(rect.width, rect.height) / 2)))
-  texture, slice_ = _glass_texture(r, (color.r, color.g, color.b, color.a), pressed, gui_app._scale)
+  texture, slice_, flat = _glass_texture(r, (color.r, color.g, color.b, color.a), pressed, gui_app._scale)
   for sy, sh, dy, dh in _slices(rect.y, rect.height, slice_):
     for sx, sw, dx, dw in _slices(rect.x, rect.width, slice_):
       if dw > 0 and dh > 0:
-        rl.draw_texture_pro(texture, rl.Rectangle(sx, sy, sw, sh), rl.Rectangle(dx, dy, dw, dh), rl.Vector2(0, 0), 0.0, rl.WHITE)
+        dst = rl.Rectangle(dx, dy, dw, dh)
+        if sx == slice_ and sy == slice_:
+          rl.draw_rectangle_rec(dst, flat)  # the flat middle is most of the area, and a fill is far cheaper than a stretched texture
+        else:
+          rl.draw_texture_pro(texture, rl.Rectangle(sx, sy, sw, sh), dst, rl.Vector2(0, 0), 0.0, rl.WHITE)

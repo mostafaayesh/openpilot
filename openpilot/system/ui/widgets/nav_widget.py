@@ -79,8 +79,7 @@ class NavWidget(Widget, abc.ABC):
 
   @property
   def reveals_previous(self) -> bool:
-    # while it moves, the nav stack renders what is under it
-    return True
+    return not gui_app.big_ui()  # drawing a second full page and a dim over it costs too much on the bigger screen
 
   def _back_enabled(self) -> bool:
     # Children can override this to block swipe away, like when not at
@@ -185,9 +184,12 @@ class NavWidget(Widget, abc.ABC):
   def _layout(self):
     # Dim whatever is behind this widget, fading with position (runs after _update_state so position is correct).
     # at the top, its background covers it all
-    if self._rect.y != 0:
+    if self._rect.y != 0 and self.reveals_previous:
       overlay_alpha = int(200 * max(0.0, min(1.0, 1.0 - self._rect.y / self._rect.height))) if self._rect.height > 0 else 0
       rl.draw_rectangle_rec(rl.Rectangle(0, 0, self._rect.width, self._rect.height), rl.Color(0, 0, 0, overlay_alpha))
+
+    if self.covers_screen or not self.reveals_previous:
+      return  # nothing is drawn under it (at rest, or not revealed), and the frame is already cleared to black
 
     bounce_height = 20
     rl.draw_rectangle_rec(rl.Rectangle(self._rect.x, self._rect.y, self._rect.width, self._rect.height + bounce_height), rl.BLACK)
