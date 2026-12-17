@@ -505,7 +505,14 @@ def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   script.click(1500, 875)  # confirm
 
   # === Close settings ===
-  script.click(115, 115)
+  script.click(115, 115)  # close button
+  script.wait(30)  # slides out
+
+  # === Settings - swipe down on the list to go back ===
+  script.click(400, 500)
+  script.wait(15)
+  script.drag(280, 350, (0, 1), 500, 12)
+  script.wait(30)
 
   # === Onroad ===
   script.set_send(lambda: send_onroad(pm))

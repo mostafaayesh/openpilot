@@ -7,13 +7,14 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import BounceFilter, FirstOrderFilter
 from openpilot.system.ui.lib.application import gui_app, MousePos, MouseEvent
 
-SWIPE_AWAY_THRESHOLD = 80  # px to dismiss after releasing
-START_DISMISSING_THRESHOLD = 40  # px to start dismissing while dragging
-BLOCK_SWIPE_AWAY_THRESHOLD = 60  # px horizontal movement to block swipe away
+UI_SCALE = 2 if gui_app.big_ui() else 1  # the thresholds and nav bar are sized for the comma four, a finger covers less of a bigger screen
+SWIPE_AWAY_THRESHOLD = 80 * UI_SCALE  # px to dismiss after releasing
+START_DISMISSING_THRESHOLD = 40 * UI_SCALE  # px to start dismissing while dragging
+BLOCK_SWIPE_AWAY_THRESHOLD = 60 * UI_SCALE  # px horizontal movement to block swipe away
 
-NAV_BAR_MARGIN = 6
-NAV_BAR_WIDTH = 205
-NAV_BAR_HEIGHT = 8
+NAV_BAR_MARGIN = 6 * UI_SCALE
+NAV_BAR_WIDTH = 205 * UI_SCALE
+NAV_BAR_HEIGHT = 8 * UI_SCALE
 
 DISMISS_PUSH_OFFSET = NAV_BAR_MARGIN + NAV_BAR_HEIGHT + 50  # px extra to push down when dismissing
 DISMISS_ANIMATION_RC = 0.2  # slightly slower for non-user triggered dismiss animation
@@ -73,6 +74,14 @@ class NavWidget(Widget, abc.ABC):
     self._nav_bar_show_time = 0.0
     self._nav_bar_y_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
 
+  def _in_dismiss_area(self, pos: MousePos) -> bool:
+    return pos.y < self._rect.height * self.BACK_TOUCH_AREA_PERCENTAGE
+
+  @property
+  def reveals_previous(self) -> bool:
+    # while it moves, the nav stack renders what is under it
+    return True
+
   def _back_enabled(self) -> bool:
     # Children can override this to block swipe away, like when not at
     # the top of a vertical scroll panel to prevent erroneous swipes
@@ -94,7 +103,7 @@ class NavWidget(Widget, abc.ABC):
     if mouse_event.left_pressed:
       # user is able to swipe away if starting near top of screen
       self._y_pos_filter.update_alpha(0.04)
-      in_dismiss_area = mouse_event.pos.y < self._rect.height * self.BACK_TOUCH_AREA_PERCENTAGE
+      in_dismiss_area = self._in_dismiss_area(mouse_event.pos)
 
       if in_dismiss_area and self._back_enabled():
         self._drag_start_pos = mouse_event.pos

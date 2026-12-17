@@ -1,7 +1,6 @@
 import raylib_nb as rl
 from dataclasses import dataclass, field
 from enum import IntEnum
-from collections.abc import Callable
 from openpilot.selfdrive.ui.layouts.settings.developer import DeveloperLayout
 from openpilot.selfdrive.ui.layouts.settings.device import DeviceLayout
 from openpilot.selfdrive.ui.layouts.settings.firehose import FirehoseLayout
@@ -13,6 +12,7 @@ from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wifi_manager import WifiManager
 from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.nav_widget import NavWidget
 from openpilot.system.ui.widgets.network import NetworkUI
 
 # Same panels and cards as the comma four settings, but side by side: the screen fits the list and a panel at once
@@ -52,7 +52,7 @@ class PanelInfo:
   button_rect: rl.Rectangle = field(default_factory=lambda: rl.Rectangle(0, 0, 0, 0))
 
 
-class SettingsLayout(Widget):
+class SettingsLayout(NavWidget):
   def __init__(self):
     super().__init__()
     self._current_panel = PanelType.DRIVING
@@ -76,11 +76,10 @@ class SettingsLayout(Widget):
     self._close_icon = gui_app.texture("icons/close2.png", CLOSE_ICON_SIZE, CLOSE_ICON_SIZE)
     self._close_btn_rect = rl.Rectangle(0, 0, 0, 0)
 
-    # Callbacks
-    self._close_callback: Callable | None = None
 
-  def set_callbacks(self, on_close: Callable):
-    self._close_callback = on_close
+  def _in_dismiss_area(self, pos: MousePos) -> bool:
+    # only a swipe down on the list starts dismissing, the panels scroll vertically
+    return pos.x < NAV_WIDTH
 
   def _render(self, rect: rl.Rectangle):
     self._draw_nav(rl.Rectangle(rect.x, rect.y, NAV_WIDTH, rect.height))
@@ -125,8 +124,7 @@ class SettingsLayout(Widget):
   def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     pos = rl.Vector2(mouse_pos.x, mouse_pos.y)
     if rl.check_collision_point_rec(pos, self._close_btn_rect):
-      if self._close_callback:
-        self._close_callback()
+      self.dismiss()
       return
 
     for panel_type, panel_info in self._panels.items():

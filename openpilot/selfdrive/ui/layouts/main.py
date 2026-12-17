@@ -19,8 +19,7 @@ BOOKMARK_FLASH_TIME = 0.5
 
 class MainState(IntEnum):
   HOME = 0
-  SETTINGS = 1
-  ONROAD = 2
+  ONROAD = 1
 
 
 class OnroadRail(Widget):
@@ -74,7 +73,6 @@ class MainLayout(Widget):
     self._settings_layout = SettingsLayout()
     self._layouts: dict[MainState, Widget] = {
       MainState.HOME: self._home_layout,
-      MainState.SETTINGS: self._settings_layout,
       MainState.ONROAD: AugmentedRoadView(),
     }
 
@@ -95,7 +93,6 @@ class MainLayout(Widget):
 
   def _setup_callbacks(self):
     self._home_layout.set_callbacks(on_settings=lambda: self.open_settings(PanelType.DRIVING))
-    self._settings_layout.set_callbacks(on_close=self._set_mode_for_state)
 
     for layout in (self._layouts[MainState.ONROAD], self._home_body_layout):
       layout.set_click_callback(self._on_onroad_clicked)
@@ -126,6 +123,8 @@ class MainLayout(Widget):
       return
 
     self._rail.set_visible(False)
+    if not gui_app.widget_in_stack(self._onboarding_window):
+      gui_app.pop_widgets_to(self, instant=True)  # settings and its dialogs
     self._set_current_layout(MainState.ONROAD if self._prev_onroad else MainState.HOME)
 
   def _set_current_layout(self, layout: MainState):
@@ -136,8 +135,8 @@ class MainLayout(Widget):
 
   def open_settings(self, panel_type: PanelType):
     self._settings_layout.set_current_panel(panel_type)
-    self._set_current_layout(MainState.SETTINGS)
     self._rail.set_visible(False)
+    gui_app.push_widget(self._settings_layout)
 
   def _on_bookmark_clicked(self):
     for service in ('bookmarkButton', 'userBookmark'):
@@ -153,7 +152,7 @@ class MainLayout(Widget):
 
   def _render_main_content(self):
     content_rect = self._rect
-    if self._rail.is_visible and self._current_mode != MainState.SETTINGS:
+    if self._rail.is_visible:
       self._rail.render(rl.Rectangle(self._rect.x, self._rect.y, RAIL_WIDTH, self._rect.height))
       content_rect = rl.Rectangle(self._rect.x + RAIL_WIDTH, self._rect.y, self._rect.width - RAIL_WIDTH, self._rect.height)
     self._layouts[self._current_mode].render(content_rect)

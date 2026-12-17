@@ -615,7 +615,10 @@ class GuiApplication:
           tick()
 
         # Only render top widgets, and none under one covering the screen
-        widgets = self._nav_stack[-self._nav_stack_widgets_to_render:]
+        count = self._nav_stack_widgets_to_render
+        if self._nav_stack and getattr(self._nav_stack[-1], "reveals_previous", False):
+          count = max(count, 2)  # a sliding page shows what is under it, even where dialogs render alone
+        widgets = self._nav_stack[-count:]
         if widgets and widgets[-1].covers_screen:
           widgets = widgets[-1:]
         for widget in widgets:
