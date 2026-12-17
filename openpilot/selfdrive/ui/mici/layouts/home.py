@@ -75,23 +75,26 @@ class AlertsPill(Widget):
 
 
 class NetworkIcon(Widget):
-  def __init__(self):
+  def __init__(self, scale: float = 1.0):
     super().__init__()
-    self.set_rect(rl.Rectangle(0, 0, 60, 54))  # max size of all icons, plus the slash icon's offset below
+    self.set_rect(rl.Rectangle(0, 0, round(60 * scale), round(54 * scale)))  # max size of all icons, plus the slash icon's offset below
     self._net_type = NetworkType.none
     self._net_strength = 0
 
-    self._wifi_slash_txt = gui_app.texture("icons_mici/settings/network/wifi_strength_slash.png", 54, 47)
-    self._wifi_none_txt = gui_app.texture("icons_mici/settings/network/wifi_strength_none.png", 54, 40)
-    self._wifi_low_txt = gui_app.texture("icons_mici/settings/network/wifi_strength_low.png", 54, 40)
-    self._wifi_medium_txt = gui_app.texture("icons_mici/settings/network/wifi_strength_medium.png", 54, 40)
-    self._wifi_full_txt = gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 54, 40)
+    def texture(name: str, w: int, h: int) -> rl.Texture:
+      return gui_app.texture(f"icons_mici/settings/network/{name}.png", round(w * scale), round(h * scale))
 
-    self._cell_none_txt = gui_app.texture("icons_mici/settings/network/cell_strength_none.png", 60, 40)
-    self._cell_low_txt = gui_app.texture("icons_mici/settings/network/cell_strength_low.png", 60, 40)
-    self._cell_medium_txt = gui_app.texture("icons_mici/settings/network/cell_strength_medium.png", 60, 40)
-    self._cell_high_txt = gui_app.texture("icons_mici/settings/network/cell_strength_high.png", 60, 40)
-    self._cell_full_txt = gui_app.texture("icons_mici/settings/network/cell_strength_full.png", 60, 40)
+    self._wifi_slash_txt = texture("wifi_strength_slash", 54, 47)
+    self._wifi_none_txt = texture("wifi_strength_none", 54, 40)
+    self._wifi_low_txt = texture("wifi_strength_low", 54, 40)
+    self._wifi_medium_txt = texture("wifi_strength_medium", 54, 40)
+    self._wifi_full_txt = texture("wifi_strength_full", 54, 40)
+
+    self._cell_none_txt = texture("cell_strength_none", 60, 40)
+    self._cell_low_txt = texture("cell_strength_low", 60, 40)
+    self._cell_medium_txt = texture("cell_strength_medium", 60, 40)
+    self._cell_high_txt = texture("cell_strength_high", 60, 40)
+    self._cell_full_txt = texture("cell_strength_full", 60, 40)
 
   def _update_state(self):
     device_state = ui_state.sm['deviceState']
@@ -133,7 +136,7 @@ class MiciHomeLayout(Widget):
     self._on_alerts_click: Callable | None = None
     self._alert_count_callback: Callable[[], int] | None = None
 
-    self._version_text = self._get_version_text()
+    self._version_text = self.get_version_text()
 
     self._usb_icon = IconWidget("icons_mici/usb.png", (62, 40))
     self._chestnut_icon = IconWidget("icons_mici/chestnut_green.png", (54, 40))
@@ -194,7 +197,8 @@ class MiciHomeLayout(Widget):
     elif self._on_settings_click:
       self._on_settings_click()
 
-  def _get_version_text(self) -> tuple[str, str, str, str] | None:
+  @staticmethod
+  def get_version_text() -> tuple[str, str, str, str] | None:
     version = ui_state.params.get("Version")
     branch = ui_state.params.get("GitBranch")
     commit = ui_state.params.get("GitCommit")

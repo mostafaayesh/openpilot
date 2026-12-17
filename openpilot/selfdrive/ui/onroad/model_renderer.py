@@ -41,6 +41,7 @@ class ModelRenderer(Widget):
     self._lane_line_probs = np.zeros(4, dtype=np.float32)
     self._road_edge_stds = np.zeros(2, dtype=np.float32)
     self._lead_vehicles = [LeadVehicle(), LeadVehicle()]
+    self.has_lead = False
     self._path_offset_z = HEIGHT_INIT[0]
 
     # Initialize ModelPoints objects
@@ -70,6 +71,7 @@ class ModelRenderer(Widget):
 
   def _render(self, rect: rl.Rectangle):
     sm = ui_state.sm
+    self.has_lead = False
 
     # Check if data is up-to-date
     if not ui_state.received_since_started("extrinsicsCalibration") or not ui_state.received_since_started("modelV2"):
@@ -87,6 +89,7 @@ class ModelRenderer(Widget):
     model = sm['modelV2']
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
+    self.has_lead = radar_state is not None and (radar_state.leadOne.present or radar_state.leadTwo.present)
     render_lead_indicator = ui_state.has_longitudinal_control and radar_state is not None
 
     # Update model data when needed

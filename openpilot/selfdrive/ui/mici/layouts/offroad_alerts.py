@@ -19,7 +19,7 @@ from openpilot.selfdrive.ui.mici.widgets.qr import QR
 from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.system.ui.widgets.scroller import NavScroller, Scroller
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr
 
@@ -118,6 +118,8 @@ class AlertItem(Widget):
   ICON_MARGIN = 12
   TEXT_COLOR = rl.Color(255, 255, 255, int(255 * 0.9))
   TITLE_BODY_SPACING = 24
+  TITLE_FONT_SIZE = 32
+  BODY_FONT_SIZE = 28
 
   def __init__(self, alert_data: AlertData):
     super().__init__()
@@ -138,11 +140,11 @@ class AlertItem(Widget):
     else:
       self._icon = self._icon_orange
 
-    self._title_label = UnifiedLabel(text="", font_size=32, font_weight=FontWeight.SEMI_BOLD, text_color=self.TEXT_COLOR,
+    self._title_label = UnifiedLabel(text="", font_size=self.TITLE_FONT_SIZE, font_weight=FontWeight.SEMI_BOLD, text_color=self.TEXT_COLOR,
                                      alignment=TextAlignment.LEFT,
                                      alignment_vertical=TextAlignmentVertical.TOP, line_height=0.95)
 
-    self._body_label = UnifiedLabel(text="", font_size=28, font_weight=FontWeight.ROMAN, text_color=self.TEXT_COLOR,
+    self._body_label = UnifiedLabel(text="", font_size=self.BODY_FONT_SIZE, font_weight=FontWeight.ROMAN, text_color=self.TEXT_COLOR,
                                     alignment=TextAlignment.LEFT,
                                     alignment_vertical=TextAlignmentVertical.BOTTOM, line_height=0.95)
 
@@ -249,16 +251,18 @@ class AlertItem(Widget):
 
 
 class NotificationItem(Widget):
+  ITEM = AlertItem  # card sizing
+
   def __init__(self, notification: dict):
     super().__init__()
     self.alert_data = AlertData(key="", text="", severity=notification.get("severity", 0), visible=True)
     self.notification = notification
-    self.icon = gui_app.texture(notification["icon"], AlertItem.ICON_SIZE, AlertItem.ICON_SIZE)
+    self.icon = gui_app.texture(notification["icon"], self.ITEM.ICON_SIZE, self.ITEM.ICON_SIZE)
     self._image = gui_app.texture(notification["image"])
     self._menu = notification["menu"]
     if self._menu:
       self.set_click_callback(self._show_menu)
-    self.set_rect(rl.Rectangle(0, 0, AlertItem.ALERT_WIDTH, AlertItem.NOTIFICATION_HEIGHT))
+    self.set_rect(rl.Rectangle(0, 0, self.ITEM.ALERT_WIDTH, self.ITEM.NOTIFICATION_HEIGHT))
 
   def _show_menu(self):
     scroller = NavScroller()
@@ -285,13 +289,19 @@ class NotificationItem(Widget):
     draw_card(self._rect, self.is_pressed)
     image_pos = rl.Vector2(self._rect.x + (self._rect.width - self._image.width) / 2, self._rect.y + (self._rect.height - self._image.height) / 2)
     rl.draw_texture_ex(self._image, image_pos, 0.0, 1.0, rl.WHITE)
-    icon_pos = rl.Vector2(self._rect.x + self._rect.width - AlertItem.ALERT_PADDING - self.icon.width, self._rect.y + AlertItem.ALERT_PADDING)
+    icon_pos = rl.Vector2(self._rect.x + self._rect.width - self.ITEM.ALERT_PADDING - self.icon.width, self._rect.y + self.ITEM.ALERT_PADDING)
     rl.draw_texture_ex(self.icon, icon_pos, 0.0, 1.0, rl.WHITE)
 
 
-class MiciOffroadAlerts(NavScroller):
+class OffroadAlertsList(Scroller):
+  """Offroad alerts, update and notification cards. Embeddable; MiciOffroadAlerts adds the nav stack behavior."""
+  ALERT_ITEM = AlertItem
+  NOTIFICATION_ITEM = NotificationItem
+  SPACING = 12
+  PAD = 30
+
   def __init__(self):
-    super().__init__(horizontal=False, spacing=12, pad=30)
+    super().__init__(horizontal=False, spacing=self.SPACING, pad=self.PAD)
     self.params = Params()
     self.sorted_alerts: list[AlertData] = []
     self.alert_items: list[AlertItem] = []
@@ -330,7 +340,7 @@ class MiciOffroadAlerts(NavScroller):
     # Add UpdateAvailable alert at the top (severity = -1 to indicate special handling)
     update_alert_data = AlertData(key="UpdateAvailable", text="", severity=-1)
     self.sorted_alerts.append(update_alert_data)
-    update_alert_item = AlertItem(update_alert_data)
+    update_alert_item = self.ALERT_ITEM(update_alert_data)
     update_alert_item.set_click_callback(lambda: HARDWARE.reboot())
     self.alert_items.append(update_alert_item)
     self._scroller.add_widget(update_alert_item)
@@ -342,7 +352,7 @@ class MiciOffroadAlerts(NavScroller):
       self.sorted_alerts.append(alert_data)
 
       # Create alert item widget
-      alert_item = AlertItem(alert_data)
+      alert_item = self.ALERT_ITEM(alert_data)
       if key == "Offroad_ExcessiveActuation":
         alert_item.set_click_callback(self._confirm_uninstall)
       self.alert_items.append(alert_item)
@@ -421,7 +431,7 @@ class MiciOffroadAlerts(NavScroller):
 
     for item in self._notification_items:
       self._scroller.items.remove(item)
-    self._notification_items = [NotificationItem(n) for n in notifications]
+    self._notification_items = [self.NOTIFICATION_ITEM(n) for n in notifications]
     self._scroller.add_widgets(self._notification_items)
     self._sort_items()
 
@@ -441,3 +451,7 @@ class MiciOffroadAlerts(NavScroller):
       self._empty_label.render(rect)
     else:
       self._scroller.render(rect)
+
+
+class MiciOffroadAlerts(NavScroller, OffroadAlertsList):
+  pass

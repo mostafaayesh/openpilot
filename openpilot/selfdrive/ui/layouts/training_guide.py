@@ -6,6 +6,7 @@ from typing import NamedTuple
 import raylib_nb as rl
 from openpilot.common.basedir import BASEDIR
 from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.glass import draw_glass
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -142,8 +143,7 @@ def draw_distracted_screen(origin: rl.Vector2, photo: rl.Texture):
   # max and current speed
   bold, semi_bold, medium = gui_app.font(FontWeight.BOLD), gui_app.font(FontWeight.SEMI_BOLD), gui_app.font(FontWeight.MEDIUM)
   box = rl.Rectangle(content.x + 60, content.y + 45, UI_CONFIG.set_speed_width_imperial, UI_CONFIG.set_speed_height)
-  rl.draw_rectangle_rounded(box, 0.35, 10, COLORS.BLACK_TRANSLUCENT)
-  rl.draw_rectangle_rounded_lines_ex(box, 0.35, 10, 6, COLORS.BORDER_TRANSLUCENT)
+  draw_glass(box, COLORS.BLACK_TRANSLUCENT)
   for text, font, size, y, color in ((tr("MAX"), semi_bold, FONT_SIZES.max_speed, box.y + 27, COLORS.ENGAGED),
                                      ("70", bold, FONT_SIZES.set_speed, box.y + 77, COLORS.WHITE)):
     tw = measure_text_cached(font, text, size).x
@@ -237,7 +237,7 @@ class NextButton(Widget):
 
 class GuideButton(Button):
   def __init__(self, text: str, click_callback: Callable[[], None], color: rl.Color, text_color: rl.Color = rl.BLACK):
-    super().__init__(lambda: tr(text), click_callback, font_size=55, font_weight=FontWeight.BOLD, border_radius=24)
+    super().__init__(lambda: tr(text), click_callback, font_size=55, font_weight=FontWeight.BOLD)
     self._color = color
     self._pressed_color = _shade(color, -0.25 if color.r > 128 else 0.15)
     self._text_color = text_color

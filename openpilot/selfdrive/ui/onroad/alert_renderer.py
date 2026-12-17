@@ -145,11 +145,8 @@ class AlertRenderer(Widget):
   def _draw_background(self, rect: rl.Rectangle, alert: Alert) -> None:
     color = ALERT_COLORS.get(alert.status, ALERT_COLORS[AlertStatus.normal])
 
-    if alert.size != AlertSize.full:
-      roundness = ALERT_BORDER_RADIUS / (min(rect.width, rect.height) / 2)
-      rl.draw_rectangle_rounded(rect, roundness, 10, color)
-    else:
-      rl.draw_rectangle_rec(rect, color)
+    roundness = ALERT_BORDER_RADIUS / (min(rect.width, rect.height) / 2)
+    rl.draw_rectangle_rounded(rect, roundness, 10, color)
 
   def _draw_text(self, rect: rl.Rectangle, alert: Alert) -> None:
     if alert.size == AlertSize.small:

@@ -387,14 +387,20 @@ def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   """Build the replay script for the tizi layout."""
 
   def make_home_refresh_setup(fn: Callable) -> Callable:
-    """Return setup function that calls the given function to modify state and forces an immediate refresh on the home layout."""
-    from openpilot.selfdrive.ui.layouts.main import MainState
-
+    """Return setup function that calls the given function to modify state and forces an immediate refresh of the home alerts."""
     def setup():
       fn()
-      main_layout._layouts[MainState.HOME].last_refresh = 0
+      alerts = main_layout._home_layout._alerts
+      params = Params()
+      alerts._pending_params = ({"UpdaterNewDescription": params.get("UpdaterNewDescription")} |
+                                {alert_data.key: params.get(alert_data.key) for alert_data in alerts.sorted_alerts})
+      alerts._refresh_state()
 
     return setup
+
+  # settings nav cards, in order: driving, network, device, software, firehose, developer
+  def settings_nav(index: int) -> tuple[int, int]:
+    return 280, 294 + index * 136
 
   def add_prime_state_setup(prime_type: PrimeType) -> None:
     script.set_send(lambda: set_prime_state(prime_type))
@@ -425,17 +431,19 @@ def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   script.set_send(make_network_state_setup(pm, log.DeviceState.NetworkType.wifi))
   add_prime_state_setup(PrimeType.NONE)
 
-  # === Update Available (auto-transitions via HomeLayout refresh) ===
+  # === Update Available (card on home) ===
   script.setup(make_home_refresh_setup(setup_update_available))
+  script.click(1600, 150)  # update card: release notes
+  script.click(650, 875)  # later
 
-  # === Offroad Alerts (auto-transitions via HomeLayout refresh, overrides update) ===
+  # === Offroad Alerts (cards on home, next to the update) ===
   script.setup(make_home_refresh_setup(setup_offroad_alerts))
-  script.click(620, 950)  # close alerts
 
-  # === Settings (click sidebar settings button) ===
-  script.click(150, 90)
+  # === Settings (tap home) ===
+  script.click(400, 500)
 
   # === Settings - Device ===
+  script.click(*settings_nav(2))
   # calibration
   script.setup(setup_calibration_params, wait_after=0)
   script.click(1000, 620)  # expand calibration description
@@ -450,7 +458,7 @@ def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   script.click(2000, 970)  # OK
 
   # === Settings - Network ===
-  script.click(278, 450)
+  script.click(*settings_nav(1))
   # TODO: mock networks
   script.click(1880, 100)  # advanced network settings
 
@@ -463,14 +471,14 @@ def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   script.click(2050, 250, wait_after=FAST_CLICK)  # toggle show/hide password
   script.click(2000, 950)  # confirm (close keyboard)
 
-  script.click(630, 80)  # back from advanced network
+  script.click(690, 80)  # back from advanced network
 
-  # === Settings - Toggles ===
-  script.click(278, 600)
+  # === Settings - Driving ===
+  script.click(*settings_nav(0))
 
   # === Settings - Software ===
   script.setup(lambda: setup_update_available(False), wait_after=0)  # start with no update available
-  script.click(278, 720)  # software
+  script.click(*settings_nav(3))  # software
   script.setup(lambda: set_updater_state("checking..."))  # updater mid-check
   script.setup(lambda: set_updater_state("downloading..."))  # updater mid-download
   script.setup(lambda: set_updater_state("idle"), wait_after=0)
@@ -486,22 +494,23 @@ def build_tizi_script(pm: PubMaster, main_layout, script: Script) -> None:
   script.click(650, 750)  # cancel uninstall
 
   # === Settings - Firehose ===
-  script.click(278, 845)
+  script.click(*settings_nav(4))
 
   # === Settings - Developer (set CarParamsPersistent first) ===
   script.setup(setup_developer_params, wait_after=0)
-  script.click(278, 950)
+  script.click(*settings_nav(5))
   script.click(1930, 470)  # SSH keys (keyboard)
   script.click(1930, 115)  # click cancel on keyboard
   script.click(2000, 960)  # toggle alpha long
   script.click(1500, 875)  # confirm
 
   # === Close settings ===
-  script.click(250, 160)
+  script.click(115, 115)
 
   # === Onroad ===
   script.set_send(lambda: send_onroad(pm))
-  script.click(1000, 500)  # click onroad to toggle sidebar
+  script.click(1000, 500)  # click onroad to show the settings/bookmark rail
+  script.click(1000, 500)  # and hide it
   test_onroad_alerts(script, pm)
 
   # End

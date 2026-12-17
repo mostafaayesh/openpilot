@@ -16,11 +16,11 @@ SHADOW_LAYER_COLOR = rl.Color(0, 0, 0, round(255 * (1 - (1 - SHADOW_ALPHA) ** (1
 
 
 def draw_circle_gradient(center_x: float, center_y: float, radius: float,
-                         top: rl.Color, bottom: rl.Color, alpha: float = 1.0) -> None:
+                         top: rl.Color, bottom: rl.Color, alpha: float = 1.0, scale: float = 1.0) -> None:
   screen = rl.Rectangle(0, 0, gui_app.width, gui_app.height)
   shadow = rl.Color(0, 0, 0, round(SHADOW_LAYER_COLOR.a * alpha))
   for z in SHADOW_QUANTILES:
-    draw_polygon(screen, CIRCLE_PTS * (radius + z * SHADOW_SIGMA) + (center_x, center_y + SHADOW_OFFSET), color=shadow)
+    draw_polygon(screen, CIRCLE_PTS * (radius + z * SHADOW_SIGMA * scale) + (center_x, center_y + SHADOW_OFFSET * scale), color=shadow)
   top, bottom = rl.Color(top.r, top.g, top.b, round(top.a * alpha)), rl.Color(bottom.r, bottom.g, bottom.b, round(bottom.a * alpha))
   # gradient y is measured from the bottom of the screen
   gradient = Gradient(start=(0, 1 - (center_y - radius) / gui_app.height), end=(0, 1 - (center_y + radius) / gui_app.height),
@@ -29,8 +29,9 @@ def draw_circle_gradient(center_x: float, center_y: float, radius: float,
 
 
 class ConfidenceBall(Widget):
-  def __init__(self):
+  def __init__(self, scale: float = 1.0):
     super().__init__()
+    self._scale = scale
     self._confidence_filter = FirstOrderFilter(0.0, 0.5, 1 / gui_app.target_fps)
     self._alpha_filter = FirstOrderFilter(1.0, 0.05, 1 / gui_app.target_fps)
     self._status = StatusFade(0.1)
@@ -51,8 +52,8 @@ class ConfidenceBall(Widget):
       return
 
     # drawn over the right edge of the camera view
-    status_dot_radius = 16
-    margin = 10
+    status_dot_radius = 16 * self._scale
+    margin = 10 * self._scale
     dot_x = self._rect.x + self._rect.width - margin - status_dot_radius
     dot_height = (1 - self._confidence_filter.x) * (self._rect.height - 2 * (status_dot_radius + margin)) + status_dot_radius + margin
     dot_height = self._rect.y + dot_height
@@ -70,4 +71,4 @@ class ConfidenceBall(Widget):
                                        for e, o, d in zip(engaged, override, disengaged, strict=True))
 
     draw_circle_gradient(dot_x, dot_height, status_dot_radius,
-                         top_dot_color, bottom_dot_color, alpha)
+                         top_dot_color, bottom_dot_color, alpha, self._scale)

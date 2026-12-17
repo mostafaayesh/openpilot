@@ -4,9 +4,12 @@ from openpilot.cereal import log
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
-from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
-from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
+from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
+from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
+from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
+from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer, get_alert
+from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE, DriverStateRenderer
+from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer, UI_CONFIG
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
@@ -29,6 +32,11 @@ WIDE_CAM_MAX_SPEED = 5.0  # m/s (11 mph)
 ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
 
+# mici onroad widgets, scaled up from mici's 240px tall screen
+TORQUE_BAR_SCALE = 3.75
+CONFIDENCE_BALL_SCALE = 3.0
+LONG_INDICATOR_SCALE = 2.5
+
 
 class AugmentedRoadView(CameraView):
   def __init__(self, stream_type: VisionStreamType = VisionStreamType.VISION_STREAM_NARROW_ROAD):
@@ -47,6 +55,10 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self._torque_bar = TorqueBar(TORQUE_BAR_SCALE)
+    self._confidence_ball = ConfidenceBall(CONFIDENCE_BALL_SCALE)
+    self._long_indicator = LongIndicator(LONG_INDICATOR_SCALE)
+    self._long_indicator.set_should_draw(True)
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -81,6 +93,7 @@ class AugmentedRoadView(CameraView):
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
+    self._render_mici_widgets()
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
@@ -92,6 +105,24 @@ class AugmentedRoadView(CameraView):
 
     # Draw colored border based on driving state
     self._draw_border(rect)
+
+  def _render_mici_widgets(self):
+    # tizi alerts cover the bottom of the view, so the torque bar fades out under any alert
+    showing_alert = get_alert(ui_state.sm) is not None
+    self._torque_bar.set_hidden(showing_alert)
+    self._torque_bar.render(self._content_rect)
+
+    # right edge; on RHD the driver monitoring button takes the bottom right corner
+    ball_rect = rl.Rectangle(self._content_rect.x, self._content_rect.y, self._content_rect.width, self._content_rect.height)
+    if self.driver_state_renderer.is_rhd:
+      ball_rect.height -= UI_BORDER_SIZE + BTN_SIZE
+    self._confidence_ball.set_hidden(showing_alert)
+    self._confidence_ball.render(ball_rect)
+
+    # below the set speed box (hud_renderer._draw_set_speed: x + 60, y + 45)
+    self._long_indicator.set_has_lead(self.model_renderer.has_lead)
+    self._long_indicator.render(rl.Rectangle(self._content_rect.x + 60, self._content_rect.y + 45 + UI_CONFIG.set_speed_height + 30,
+                                             UI_CONFIG.set_speed_width_imperial, 80 * LONG_INDICATOR_SCALE))
 
   def _handle_mouse_press(self, _):
     if self._click_callback is not None:

@@ -1,6 +1,7 @@
 import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.glass import draw_glass
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import DialogResult
 from openpilot.system.ui.widgets.button import ButtonStyle, Button
@@ -62,7 +63,7 @@ class ConfirmDialog(Widget):
     cancel_button = rl.Rectangle(cancel_button_x, button_y, button_width, BUTTON_HEIGHT)
     confirm_button = rl.Rectangle(confirm_button_x, button_y, button_width, BUTTON_HEIGHT)
 
-    rl.draw_rectangle_rec(dialog_rect, BACKGROUND_COLOR)
+    draw_glass(dialog_rect, BACKGROUND_COLOR, 56)
 
     text_rect = rl.Rectangle(dialog_rect.x + MARGIN, dialog_rect.y + TEXT_PADDING,
                              dialog_rect.width - 2 * MARGIN, dialog_rect.height - BUTTON_HEIGHT - MARGIN - TEXT_PADDING * 2)

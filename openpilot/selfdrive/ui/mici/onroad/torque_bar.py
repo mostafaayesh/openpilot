@@ -15,7 +15,8 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
 
 # TODO: arc_bar_pts doesn't consider rounded end caps part of the angle span
-TORQUE_ANGLE_SPAN = 12.7  # degrees at screen width minus the side panel; narrower views beside the navigation panel scale down
+TORQUE_ANGLE_SPAN = 12.7  # degrees at TORQUE_SPAN_WIDTH * scale; narrower views beside the navigation panel scale down
+TORQUE_SPAN_WIDTH = 536 - SIDE_PANEL_WIDTH  # mici content width the span is tuned for
 
 DEBUG = False
 
@@ -149,8 +150,9 @@ DEFAULT_MAX_LAT_ACCEL = 3.0  # m/s^2
 
 
 class TorqueBar(Widget):
-  def __init__(self):
+  def __init__(self, scale: float = 1.0):
     super().__init__()
+    self._scale = scale
     self._torque_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._torque_line_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._status = StatusFade(0.1)
@@ -185,8 +187,9 @@ class TorqueBar(Widget):
 
   def _render(self, rect: rl.Rectangle) -> None:
     # adjust y pos with torque
-    torque_line_offset = np.interp(abs(self._torque_filter.x), [0.5, 1], [22, 26])
-    torque_line_height = np.interp(abs(self._torque_filter.x), [0.5, 1], [14, 56])
+    s = self._scale
+    torque_line_offset = np.interp(abs(self._torque_filter.x), [0.5, 1], [22 * s, 26 * s])
+    torque_line_height = np.interp(abs(self._torque_filter.x), [0.5, 1], [14 * s, 56 * s])
 
     # animate alpha and angle span
     line_alpha = self._torque_line_alpha_filter.update(not self._hidden) * (1 - self._status.weight(UIStatus.DISENGAGED))
@@ -197,9 +200,9 @@ class TorqueBar(Widget):
     torque_line_bg_color = rl.Color(255, 255, 255, int(255 * torque_line_bg_alpha * line_alpha))
 
     # draw curved line polygon torque bar
-    torque_line_radius = 1200
+    torque_line_radius = 1200 * s
     top_angle = -90
-    torque_bg_angle_span = line_alpha * TORQUE_ANGLE_SPAN * rect.width / (gui_app.width - SIDE_PANEL_WIDTH)
+    torque_bg_angle_span = line_alpha * TORQUE_ANGLE_SPAN * rect.width / (TORQUE_SPAN_WIDTH * s)
     torque_start_angle = top_angle - torque_bg_angle_span / 2
     torque_end_angle = top_angle + torque_bg_angle_span / 2
     # centerline radius & center (you already have these values)
@@ -210,13 +213,13 @@ class TorqueBar(Widget):
     offset = np.array([cx, cy], dtype=np.float32)
 
     # draw bg torque indicator line
-    bg_pts = arc_bar_pts(mid_r, torque_line_height, torque_start_angle, torque_end_angle) + offset
+    bg_pts = arc_bar_pts(mid_r, torque_line_height, torque_start_angle, torque_end_angle, cap_radius=7 * s) + offset
     draw_polygon(rect, bg_pts, color=torque_line_bg_color)
 
     # draw torque indicator line
     a0s = top_angle
     a1s = a0s + torque_bg_angle_span / 2 * self._torque_filter.x
-    sl_pts = arc_bar_pts(mid_r, torque_line_height, a0s, a1s) + offset
+    sl_pts = arc_bar_pts(mid_r, torque_line_height, a0s, a1s, cap_radius=7 * s) + offset
 
     # draw beautiful gradient from center to 65% of the bg torque bar width
     start_grad_pt = (cx - rect.x) / rect.width
@@ -255,5 +258,5 @@ class TorqueBar(Widget):
     # draw center torque bar dot
     if abs(self._torque_filter.x) < 0.5:
       dot_y = self._rect.y + self._rect.height - torque_line_offset - torque_line_height / 2
-      rl.draw_circle(int(cx), int(dot_y), 10 // 2,
+      rl.draw_circle(int(cx), int(dot_y), 5 * s,
                      rl.Color(182, 182, 182, int(255 * 0.9 * line_alpha)))

@@ -3,6 +3,7 @@ from functools import partial
 from typing import cast
 
 import raylib_nb as rl
+from openpilot.system.ui.lib.glass import draw_glass
 from openpilot.system.ui.lib.application import gui_app, TextAlignment
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.scroll_panel import GuiScrollPanel
@@ -50,7 +51,7 @@ class NavButton(Widget):
 
   def _render(self, _):
     color = rl.Color(74, 74, 74, 255) if self.is_pressed else rl.Color(57, 57, 57, 255)
-    rl.draw_rectangle_rounded(self._rect, 0.6, 10, color)
+    draw_glass(self._rect, color, pressed=self.is_pressed)
     gui_label(self.rect, self.text, font_size=60, alignment=TextAlignment.CENTER)
 
 

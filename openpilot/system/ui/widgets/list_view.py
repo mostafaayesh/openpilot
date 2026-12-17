@@ -3,6 +3,7 @@ import os
 import raylib_nb as rl
 from collections.abc import Callable
 from abc import ABC
+from openpilot.system.ui.lib.glass import draw_glass
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -248,7 +249,7 @@ class MultipleButtonAction(ItemAction):
         bg_color = rl.Color(bg_color.r, bg_color.g, bg_color.b, BUTTON_DISABLED_BACKGROUND_COLORS[ButtonStyle.PILL].a)
 
       # Draw button
-      rl.draw_rectangle_rounded(button_rect, 1.0, 20, bg_color)
+      draw_glass(button_rect, bg_color, button_rect.height / 2, is_pressed)
 
       # Draw text
       text = _resolve_value(_text, "")

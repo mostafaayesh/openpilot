@@ -4,6 +4,7 @@ from enum import IntEnum
 import raylib_nb as rl
 
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment
+from openpilot.system.ui.lib.glass import draw_glass, glass_radius
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import Label
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -91,7 +92,7 @@ class Button(Widget):
                font_size: int = DEFAULT_BUTTON_FONT_SIZE,
                font_weight: FontWeight = FontWeight.MEDIUM,
                button_style: ButtonStyle = ButtonStyle.NORMAL,
-               border_radius: int = 10,
+               border_radius: int | None = None,
                text_alignment: int = TextAlignment.CENTER,
                text_padding: int = 20,
                icon=None,
@@ -130,12 +131,14 @@ class Button(Widget):
       self._label.set_text_color(BUTTON_DISABLED_TEXT_COLORS.get(self._button_style, rl.Color(228, 228, 228, 51)))
 
   def _render(self, _):
-    roundness = self._border_radius / (min(self._rect.width, self._rect.height) / 2)
     if self._button_style == ButtonStyle.TRANSPARENT_WHITE_BORDER:
+      roundness = glass_radius(self._rect, self._border_radius) / (min(self._rect.width, self._rect.height) / 2)
       rl.draw_rectangle_rounded(self._rect, roundness, 10, rl.BLACK)
       rl.draw_rectangle_rounded_lines_ex(self._rect, roundness, 10, 2, rl.WHITE)
+    elif self._background_color.a == 0:
+      pass  # fully transparent, nothing to draw
     else:
-      rl.draw_rectangle_rounded(self._rect, roundness, 10, self._background_color)
+      draw_glass(self._rect, self._background_color, self._border_radius, self.is_pressed)
     self._label.render(self._rect)
 
 
@@ -146,7 +149,7 @@ class ButtonRadio(Button):
                click_callback: Callable[[], None] | None = None,
                font_size: int = DEFAULT_BUTTON_FONT_SIZE,
                text_alignment: int = TextAlignment.LEFT,
-               border_radius: int = 10,
+               border_radius: int | None = None,
                text_padding: int = 20,
                ):
 
@@ -168,8 +171,7 @@ class ButtonRadio(Button):
       self._background_color = BUTTON_BACKGROUND_COLORS[ButtonStyle.NORMAL]
 
   def _render(self, _):
-    roundness = self._border_radius / (min(self._rect.width, self._rect.height) / 2)
-    rl.draw_rectangle_rounded(self._rect, roundness, 10, self._background_color)
+    draw_glass(self._rect, self._background_color, self._border_radius, self.is_pressed)
     self._label.render(self._rect)
 
     if self._icon and self.selected:

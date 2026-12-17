@@ -1,190 +1,235 @@
+import math
 import time
+
 import raylib_nb as rl
-from enum import IntEnum
+from collections.abc import Callable
+
+from openpilot.cereal import log
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert, OffroadAlert
-from openpilot.system.ui.lib.text_measure import measure_text_cached
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment
-from openpilot.system.ui.lib.multilang import tr, trn
-from openpilot.system.ui.widgets.label import gui_label
-from openpilot.system.ui.widgets import Widget
+from openpilot.common.version import RELEASE_BRANCHES
+from openpilot.common.hardware import HARDWARE
+from openpilot.selfdrive.ui.mici.layouts.home import (MiciHomeLayout, NetworkIcon, NETWORK_TYPES, WAKE_TITLE, WAKE_VERSION,
+                                                      WAKE_ICONS_START, WAKE_ICON_STAGGER, WAKE_ICON_DURATION)
+from openpilot.selfdrive.ui.mici.layouts.offroad_alerts import AlertItem, NotificationItem, OffroadAlertsList
+from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
+from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.widgets import Widget, DialogResult
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.icon_widget import IconWidget
+from openpilot.system.ui.widgets.label import UnifiedLabel
+from openpilot.system.ui.widgets.layouts import HBoxLayout
 
-HEADER_HEIGHT = 80
-HEAD_BUTTON_FONT_SIZE = 40
-CONTENT_MARGIN = 40
-SPACING = 25
-REFRESH_INTERVAL = 10.0
+# Same design language as the comma four home, laid out for 2160x1080: the greeting and device status on the left,
+# with the room to show every alert card at once on the right instead of behind a pill.
+PADDING = 64
+ALERTS_WIDTH = 960
+ICON_SCALE = 1.75  # comma four status icons, sized for this screen
+WAKE_SCALE = 2.5  # slide distances
+
+ThermalStatus = log.DeviceState.ThermalStatus
+
+GRAY = rl.Color(150, 150, 150, 255)
+WARNING = rl.Color(255, 179, 0, 255)
+DANGER = rl.Color(255, 64, 64, 255)
 
 
-class HomeLayoutState(IntEnum):
-  HOME = 0
-  UPDATE = 1
-  ALERTS = 2
+class TiziAlertItem(AlertItem):
+  ALERT_WIDTH = ALERTS_WIDTH
+  NOTIFICATION_HEIGHT = 440
+  ALERT_PADDING = 48
+  ICON_SIZE = 104
+  ICON_MARGIN = 24
+  TITLE_BODY_SPACING = 32
+  TITLE_FONT_SIZE = 60
+  BODY_FONT_SIZE = 48
+
+
+class TiziNotificationItem(NotificationItem):
+  ITEM = TiziAlertItem
+
+  def _show_menu(self):
+    # the comma four menu is a swipeable card stack, here the cards' text fits in one dialog
+    text = "\n\n".join(f"{card['title']}\n{card['text']}" for card in self._menu if "title" in card)
+    gui_app.push_widget(ConfirmDialog(text, tr("Dismiss"), tr("Close"),
+                                      callback=lambda res: res == DialogResult.CONFIRM and ui_state.notifications.dismiss(self.notification["id"])))
+
+
+class TiziOffroadAlerts(OffroadAlertsList):
+  ALERT_ITEM = TiziAlertItem
+  NOTIFICATION_ITEM = TiziNotificationItem
+  SPACING = 24
+  PAD = PADDING
+
+  def __init__(self):
+    super().__init__()
+    self._empty_label.set_text("")  # the empty column needs no label on a screen this size
+    update_item = next(item for item in self.alert_items if item.alert_data.key == "UpdateAvailable")
+    update_item.set_click_callback(self._confirm_update)
+
+  def _confirm_update(self):
+    notes = ui_state.params.get("UpdaterNewReleaseNotes") or ""
+    notes = notes.decode() if isinstance(notes, bytes) else notes
+    gui_app.push_widget(ConfirmDialog(notes or "<h2>" + tr("No release notes available.") + "</h2>", tr("Reboot and Update"), tr("Later"),
+                                      rich=True, callback=lambda res: res == DialogResult.CONFIRM and HARDWARE.reboot()))
+
+  def _confirm_uninstall(self):
+    # Excessive actuation: acknowledge, like the release notes ask, instead of the comma four's uninstall
+    gui_app.push_widget(ConfirmDialog(tr("Acknowledge excessive actuation?"), tr("Acknowledge"),
+                                      callback=lambda res: res == DialogResult.CONFIRM and self.params.remove("Offroad_ExcessiveActuation")))
 
 
 class HomeLayout(Widget):
   def __init__(self):
     super().__init__()
     self.params = Params()
+    self._on_settings_click: Callable | None = None
 
-    self.update_alert = UpdateAlert()
-    self.offroad_alert = OffroadAlert()
+    self._alerts = self._child(TiziOffroadAlerts())
+    self._version_text = MiciHomeLayout.get_version_text()
 
-    self._layout_widgets = {HomeLayoutState.UPDATE: self.update_alert, HomeLayoutState.ALERTS: self.offroad_alert}
+    def icon(path: str, w: int, h: int, opacity: float = 1.0) -> IconWidget:
+      return IconWidget(path, (round(w * ICON_SCALE), round(h * ICON_SCALE)), opacity)
 
-    self.current_state = HomeLayoutState.HOME
-    self.last_refresh = 0
+    self._network_icon = NetworkIcon(ICON_SCALE)
+    self._usb_icon = icon("icons_mici/usb.png", 62, 40)
+    self._chestnut_icon = icon("icons_mici/chestnut_green.png", 54, 40)
+    self._chestnut_loading_icon = icon("icons_mici/chestnut.png", 68, 40)
+    self._chestnut_failed_icon = icon("icons_mici/chestnut_orange.png", 68, 40)
+    self._body_icon = icon("icons_mici/body.png", 54, 37)
+    self._mic_icon = icon("icons_mici/microphone.png", 32, 46)
+    self._status_bar = HBoxLayout([icon("icons_mici/settings.png", 48, 48, 0.9), self._network_icon, self._usb_icon, self._chestnut_icon,
+                                   self._chestnut_loading_icon, self._chestnut_failed_icon, self._body_icon, self._mic_icon], spacing=40)
 
-    self.update_available = False
-    self.alert_count = 0
-    self._version_text = ""
-    self._prev_update_available = False
-    self._prev_alerts_present = False
+    self._title_label = UnifiedLabel("openpilot", font_size=184, font_weight=FontWeight.DISPLAY, wrap_text=False)
+    self._version_label = UnifiedLabel("", font_size=72, font_weight=FontWeight.ROMAN, wrap_text=False)
+    self._details_label = UnifiedLabel("", font_size=72, text_color=GRAY, font_weight=FontWeight.ROMAN, wrap_text=False, scroll=True)
+    self._commit_label = UnifiedLabel("", font_size=72, text_color=GRAY, font_weight=FontWeight.ROMAN, wrap_text=False)
+    # what the old sidebar showed, as a line of text: what's wrong, or that all is well
+    self._status_labels = [UnifiedLabel("", font_size=56, font_weight=FontWeight.ROMAN, wrap_text=False) for _ in range(4)]
 
-    self.header_rect = rl.Rectangle(0, 0, 0, 0)
-    self.content_rect = rl.Rectangle(0, 0, 0, 0)
+    self._wake_pending = True  # greet on boot
+    self._wake_start: float | None = None
 
-    self.update_notif_rect = rl.Rectangle(0, 0, 200, HEADER_HEIGHT - 10)
-    self.alert_notif_rect = rl.Rectangle(0, 0, 220, HEADER_HEIGHT - 10)
+  def set_callbacks(self, on_settings: Callable | None = None):
+    self._on_settings_click = on_settings
 
-    self._setup_callbacks()
+  def play_wake_animation(self):
+    self._wake_pending = True
 
-  def show_event(self):
-    super().show_event()
-    self.last_refresh = time.monotonic()
-    self._refresh()
+  @property
+  def wake_animating(self) -> bool:
+    return self._wake_pending or self._wake_start is not None
 
-  def _setup_callbacks(self):
-    self.update_alert.set_dismiss_callback(lambda: self._set_state(HomeLayoutState.HOME))
-    self.offroad_alert.set_dismiss_callback(lambda: self._set_state(HomeLayoutState.HOME))
+  def _wake_progress(self, start: float, duration: float) -> float:
+    if self._wake_start is None:
+      return 1.0
+    return min(max((rl.get_time() - self._wake_start - start) / duration, 0.0), 1.0)
 
-  def _set_state(self, state: HomeLayoutState):
-    # propagate show/hide events
-    if state != self.current_state:
-      if state in self._layout_widgets:
-        self._layout_widgets[state].show_event()
-      if self.current_state in self._layout_widgets:
-        self._layout_widgets[self.current_state].hide_event()
+  @staticmethod
+  def _fade_in(rect: rl.Rectangle, progress: float):
+    # background is black, so fading in is drawing black over it
+    if progress < 1.0:
+      rl.draw_rectangle_rec(rect, rl.Color(0, 0, 0, int(255 * (1.0 - progress))))
 
-    self.current_state = state
-
-  def _render(self, rect: rl.Rectangle):
-    current_time = time.monotonic()
-    if current_time - self.last_refresh >= REFRESH_INTERVAL:
-      self._refresh()
-      self.last_refresh = current_time
-
-    self._render_header()
-
-    # Render content based on current state
-    if self.current_state == HomeLayoutState.HOME:
-      self._render_home_content()
-    elif self.current_state == HomeLayoutState.UPDATE:
-      self._render_update_view()
-    elif self.current_state == HomeLayoutState.ALERTS:
-      self._render_alerts_view()
-
-  def _update_state(self):
-    self.header_rect = rl.Rectangle(
-      self._rect.x + CONTENT_MARGIN, self._rect.y + CONTENT_MARGIN, self._rect.width - 2 * CONTENT_MARGIN, HEADER_HEIGHT
-    )
-
-    content_y = self._rect.y + CONTENT_MARGIN + HEADER_HEIGHT + SPACING
-    content_height = self._rect.height - CONTENT_MARGIN - HEADER_HEIGHT - SPACING - CONTENT_MARGIN
-
-    self.content_rect = rl.Rectangle(
-      self._rect.x + CONTENT_MARGIN, content_y, self._rect.width - 2 * CONTENT_MARGIN, content_height
-    )
-
-    self.update_notif_rect.x = self.header_rect.x
-    self.update_notif_rect.y = self.header_rect.y + (self.header_rect.height - 60) // 2
-
-    notif_x = self.header_rect.x + (220 if self.update_available else 0)
-    self.alert_notif_rect.x = notif_x
-    self.alert_notif_rect.y = self.header_rect.y + (self.header_rect.height - 60) // 2
+  def _left_width(self) -> float:
+    return self._rect.width - (ALERTS_WIDTH + PADDING if self._alerts.active_alerts() else 0)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
-    super()._handle_mouse_release(mouse_pos)
+    # the alert cards handle their own taps, the rest of home opens settings like on the comma four
+    if mouse_pos.x - self._rect.x < self._left_width() and self._on_settings_click:
+      self._on_settings_click()
 
-    if self.update_available and rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self.update_notif_rect):
-      self._set_state(HomeLayoutState.UPDATE)
-    elif self.alert_count > 0 and rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self.alert_notif_rect):
-      self._set_state(HomeLayoutState.ALERTS)
+  def _update_state(self):
+    ds = ui_state.sm['deviceState']
+    last_ping = ds.lastAthenaPingTime
+    statuses = [
+      (tr(NETWORK_TYPES.get(ds.networkType.raw, "Offline")).lower(), rl.WHITE if ds.networkType != log.DeviceState.NetworkType.none else WARNING),
+      (tr("vehicle online"), rl.WHITE) if ui_state.panda_type != log.PandaState.PandaType.unknown else (tr("no vehicle"), DANGER),
+      (tr("comma connect offline"), WARNING) if last_ping == 0 else
+      (tr("comma connect online"), rl.WHITE) if time.monotonic_ns() - last_ping < 80e9 else (tr("comma connect error"), DANGER),
+      (tr("temperature good"), rl.WHITE) if ds.thermalStatus == ThermalStatus.ok else (tr("temperature high"), DANGER),
+    ]
+    for label, (text, color) in zip(self._status_labels, statuses, strict=True):
+      label.set_text(text)
+      label.set_text_color(color)
 
-  def _render_header(self):
-    font = gui_app.font(FontWeight.MEDIUM)
+    usb_connected, usb_unknown, chestnut = ui_state.usb_connected, ui_state.usb_unknown, ui_state.chestnut_state
+    chestnut_failed = chestnut in (ChestnutState.UNCOMPILED, ChestnutState.FAILED)
+    self._usb_icon.set_visible(usb_connected and usb_unknown and not chestnut_failed)
+    self._chestnut_icon.set_visible(not usb_unknown and chestnut not in (ChestnutState.LOADING, ChestnutState.UNCOMPILED, ChestnutState.FAILED) and
+                                    (usb_connected or chestnut in (ChestnutState.READY, ChestnutState.ACTIVE)))
+    self._chestnut_loading_icon.set_visible(not usb_unknown and chestnut == ChestnutState.LOADING)
+    self._chestnut_loading_icon.set_opacity(0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6.0)))
+    self._chestnut_failed_icon.set_visible(chestnut_failed)
+    self._body_icon.set_visible(bool(ui_state.is_body))
+    self._mic_icon.set_visible(ui_state.recording_audio)
 
-    version_text_width = self.header_rect.width
+  def _render(self, _):
+    if self._wake_pending:
+      self._wake_pending = False
+      self._wake_start = rl.get_time()
 
-    # Update notification button
-    if self.update_available:
-      version_text_width -= self.update_notif_rect.width
+    x = self._rect.x + PADDING
+    left_w = self._left_width() - PADDING * 2
+    fade_w = self._left_width()
 
-      # Highlight if currently viewing updates
-      highlight_color = rl.Color(75, 95, 255, 255) if self.current_state == HomeLayoutState.UPDATE else rl.Color(54, 77, 239, 255)
-      rl.draw_rectangle_rounded(self.update_notif_rect, 0.3, 10, highlight_color)
+    # greeting: title, then version
+    title_progress = self._wake_progress(*WAKE_TITLE[:2])
+    title_y = self._rect.y + PADDING - 40 + WAKE_TITLE[2] * WAKE_SCALE * (1.0 - title_progress) ** 3
+    self._title_label.set_max_width(int(left_w))
+    self._title_label.set_position(x - 8, title_y)
+    self._title_label.render()
+    self._fade_in(rl.Rectangle(self._rect.x, title_y, fade_w, self._title_label.font_size + 40), title_progress)
 
-      text = tr("UPDATE")
-      text_size = measure_text_cached(font, text, HEAD_BUTTON_FONT_SIZE)
-      text_x = self.update_notif_rect.x + (self.update_notif_rect.width - text_size.x) // 2
-      text_y = self.update_notif_rect.y + (self.update_notif_rect.height - text_size.y) // 2
-      rl.draw_text_ex(font, text, rl.Vector2(int(text_x), int(text_y)), HEAD_BUTTON_FONT_SIZE, 0, rl.WHITE)
+    y = self._rect.y + PADDING + self._title_label.font_size + 10
+    if self._version_text is not None:
+      version, branch, commit, date = self._version_text
+      release_branch = branch in RELEASE_BRANCHES
+      version_progress = self._wake_progress(*WAKE_VERSION[:2])
+      version_y = y + WAKE_VERSION[2] * WAKE_SCALE * (1.0 - version_progress) ** 3
 
-    # Alert notification button
-    if self.alert_count > 0:
-      version_text_width -= self.alert_notif_rect.width
+      self._version_label.set_text(version)
+      self._version_label.set_max_width(int(left_w))
+      self._version_label.set_position(x, version_y)
+      self._version_label.render()
+      details_x = x + self._version_label.text_width + 28
+      self._details_label.set_text(f"{date}   {'release' if release_branch else branch}")
+      self._details_label.set_max_width(int(x + left_w - details_x))
+      self._details_label.set_position(details_x, version_y)
+      self._details_label.render()
+      lines = 1
+      if not release_branch:
+        self._commit_label.set_text(commit)
+        self._commit_label.set_max_width(int(left_w))
+        self._commit_label.set_position(x, version_y + self._version_label.font_size + 12)
+        self._commit_label.render()
+        lines = 2
 
-      # Highlight if currently viewing alerts
-      highlight_color = rl.Color(255, 70, 70, 255) if self.current_state == HomeLayoutState.ALERTS else rl.Color(226, 44, 44, 255)
-      rl.draw_rectangle_rounded(self.alert_notif_rect, 0.3, 10, highlight_color)
+      version_h = (self._version_label.font_size + 12) * lines
+      self._fade_in(rl.Rectangle(self._rect.x, version_y, fade_w, version_h), version_progress)
+      y += version_h
 
-      alert_text = trn("{} ALERT", "{} ALERTS", self.alert_count).format(self.alert_count)
-      text_size = measure_text_cached(font, alert_text, HEAD_BUTTON_FONT_SIZE)
-      text_x = self.alert_notif_rect.x + (self.alert_notif_rect.width - text_size.x) // 2
-      text_y = self.alert_notif_rect.y + (self.alert_notif_rect.height - text_size.y) // 2
-      rl.draw_text_ex(font, alert_text, rl.Vector2(int(text_x), int(text_y)), HEAD_BUTTON_FONT_SIZE, 0, rl.WHITE)
+    # device status, above the icons
+    footer_h = round(54 * ICON_SCALE)
+    status_y = self._rect.y + self._rect.height - PADDING - footer_h - 40 - len(self._status_labels) * 70
+    status_rects = []
+    for i, label in enumerate(self._status_labels):
+      label.set_max_width(int(left_w))
+      label.set_position(x, status_y + i * 70)
+      label.render()
+      status_rects.append(rl.Rectangle(self._rect.x, status_y + i * 70, fade_w, 70))
 
-    # Version text (right aligned)
-    if self.update_available or self.alert_count > 0:
-      version_text_width -= SPACING * 1.5
+    footer = rl.Rectangle(x, self._rect.y + self._rect.height - PADDING - footer_h, left_w, footer_h)
+    self._status_bar.render(footer)
 
-    version_rect = rl.Rectangle(self.header_rect.x + self.header_rect.width - version_text_width, self.header_rect.y,
-                                version_text_width, self.header_rect.height)
-    gui_label(version_rect, self._version_text, 48, rl.WHITE, alignment=TextAlignment.RIGHT)
+    alerts_rect = rl.Rectangle(self._rect.x + self._rect.width - ALERTS_WIDTH - PADDING, self._rect.y, ALERTS_WIDTH, self._rect.height)
+    self._alerts.render(alerts_rect)
 
-  def _render_home_content(self):
-    # nothing here: the prime and setup widgets this used to render are comma backend UI,
-    # and v1.0 dropped experimental mode, which is what the old base put here instead.
-    # settings are on the sidebar.
-    pass
-
-  def _render_update_view(self):
-    self.update_alert.render(self.content_rect)
-
-  def _render_alerts_view(self):
-    self.offroad_alert.render(self.content_rect)
-
-
-  def _refresh(self):
-    self._version_text = self._get_version_text()
-    update_available = self.update_alert.refresh()
-    alert_count = self.offroad_alert.refresh()
-    alerts_present = alert_count > 0
-
-    # Show panels on transition from no alert/update to any alerts/update
-    if not update_available and not alerts_present:
-      self._set_state(HomeLayoutState.HOME)
-    elif update_available and ((not self._prev_update_available) or (not alerts_present and self.current_state == HomeLayoutState.ALERTS)):
-      self._set_state(HomeLayoutState.UPDATE)
-    elif alerts_present and ((not self._prev_alerts_present) or (not update_available and self.current_state == HomeLayoutState.UPDATE)):
-      self._set_state(HomeLayoutState.ALERTS)
-
-    self.update_available = update_available
-    self.alert_count = alert_count
-    self._prev_update_available = update_available
-    self._prev_alerts_present = alerts_present
-
-  def _get_version_text(self) -> str:
-    brand = "openpilot"
-    description = self.params.get("UpdaterCurrentDescription")
-    return f"{brand} {description}" if description else brand
+    # status and icons fade in one after another, alerts last
+    if self._wake_start is not None:
+      rects = status_rects + [w.rect for w in self._status_bar.widgets if w.is_visible] + ([alerts_rect] if self._alerts.active_alerts() else [])
+      for i, rect in enumerate(rects):
+        self._fade_in(rect, self._wake_progress(WAKE_ICONS_START + i * WAKE_ICON_STAGGER, WAKE_ICON_DURATION))
+      if self._wake_progress(WAKE_ICONS_START + len(rects) * WAKE_ICON_STAGGER, WAKE_ICON_DURATION) >= 1.0:
+        self._wake_start = None
